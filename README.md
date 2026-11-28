@@ -34,7 +34,7 @@ LLM Relay 这些事情本地化：
 | 1 | **双协议 × 双协议** | 下游 OpenAI 或 Anthropic 客户端，上游 OpenAI 兼容或 Anthropic 原生，4 种组合自动翻译 |
 | 2 | **真流式** | SSE 逐块转发，首字延迟不被缓冲；客户端断开自动收尾 |
 | 3 | **精确 token 统计** | 主动向上游索取 usage（流式也一样），拿不到才估算并标 `est` |
-| 4 | **多 key 轮换 + 分级冷却** | 同一平台可配多个 key（如各家的免费模型额度），401/429/5xx 自动换 key 重试、出错 key 按错误分级冷却（401/403 长冷 30min、429 依 retry-after、5xx/连接失败指数退避封顶 10min）；支持行尾 `:N` 设权重按比例分流——一个 key 额度用完自动切下一个，客户端无感、不被 limit 卡死 |
+| 4 | **多 key 轮换 + 分级冷却 + 加权** | 同一平台可配多个 key（如各家的免费模型额度），401/429/5xx 自动换 key 重试、出错 key 按错误分级冷却（401/403 长冷 30min、429 依 retry-after、5xx/连接失败指数退避封顶 10min）；编辑平台弹窗每 key 一行、旁边权重输入框按比例分流——一个 key 额度用完自动切下一个，客户端无感、不被 limit 卡死 |
 | 5 | **按模型关思考** | 模型级开关，关闭字段按平台自动选（Ollama / 智谱 / 百炼 … 各有写法） |
 | 6 | **多账号隔离** | 邮箱密码注册登录，各账号独立上游配置 / API Key / 用量；管理员可跨账号查看 |
 | 7 | **Web 控制台** | 增删平台、一键拉模型、连通性测试、用量曲线；单文件前端、无 CDN 依赖 |
@@ -57,7 +57,7 @@ flowchart TB
     route[路由 · 平台/模型 前缀、model_map 别名<br/>X-Upstream-Platform 强制平台 · 生成端点 model_kind 把关]
     think[思考控制 · 按模型开关<br/>关闭字段按平台自动选]
     trans[协议翻译 · OpenAI ⇄ Anthropic<br/>SSE 逐块（真流式）]
-    keys[多 key 轮换 · 401/429/5xx 换 key 重试<br/>出错 key 分级冷却 · 可设权重 :N · 平台级出口代理]
+    keys[多 key 轮换 · 401/429/5xx 换 key 重试<br/>出错 key 分级冷却 · 逐 key 权重输入 · 平台级出口代理]
     auth --> tenant --> route --> think --> trans --> keys
   end
 
@@ -191,7 +191,7 @@ ANTHROPIC_AUTH_TOKEN=«redacted:sk-…»
 
 - `type`：`openai`（OpenAI 兼容，含所有第三方兼容网关）或 `anthropic`（Messages 原生）
 - `base_url`：**不要**带 `/chat/completions`。OpenAI 兼容平台通常要含版本前缀（`.../v1`、`.../compatible-mode/v1`）
-- `api_keys`：多 key 轮换；出错 key 按错误分级冷却——401/403 长冷 30min、429 依 `retry-after`（无则 60s）、5xx/连接失败指数退避（封顶 10min）、其他 4xx 不冷却；每 key 可设权重（控制台 key 框行尾 `:N`，配置侧 `key_weights` 与 `api_keys` 按下标对齐）按比例分流
+- `api_keys`：多 key 轮换；出错 key 按错误分级冷却——401/403 长冷 30min、429 依 `retry-after`（无则 60s）、5xx/连接失败指数退避（封顶 10min）、其他 4xx 不冷却；每 key 可设权重（控制台「编辑平台」弹窗逐 key 权重输入框，配置侧 `key_weights` 与 `api_keys` 按下标对齐）按比例分流
 - `models`：控制台「拉模型」会自动填，也可以手写
 - `model_map`：**模型别名表**，`{ "下游看到的名字": "上游真实名字" }`，换上游模型不用改客户端：
 

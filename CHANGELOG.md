@@ -31,6 +31,12 @@
 - 现语义：`registry.key_status` 每 key 追加 `last_status`（最近一次失败码，-1=连接失败/超时）/ `fail_level`（指数退避级）/ `weight`，经既有 `/api/health` 暴露；「编辑平台」弹窗 key 框下方逐 key 渲染「Key #N · 权重 · 正常 / 冷却中 Ns / 最近失败 401·429·5xx / 连接失败」（绿/黄/红）
 - 回归测试 R192（场景：key_status 暴露 last_status/weight/fail_level / 429 冷却中 / 连接失败 last_status=-1 fail_level=1；平台保存 key_weights=[3,1] 走 admin→upsert→加密落盘→热载整链往返 GET 回显 [3,1]），全量 163 通过
 
+### 变更：编辑平台 key 配置改为「每行 key + 权重输入 + 最近状态」独立行（R193，UI 易用性；替代 `:N` 后缀语法）
+- 动机：R191 的权重靠 key textarea 行尾 `:N` 后缀、R192 的状态堆在框下方——要记后缀语法、状态离 key 远，配 key 时不直观。改为**每个 key 一行**：`[key 输入框] [权重数字输入框] [最近状态] [✕删除]` + 「＋添加 key」，权重和状态直接在该 key 旁边
+- 现语义：权重改由每行独立数字输入框（缺省 1、越大流量越多）显式填写，**不再解析行尾 `:N`**（后端 `:N` 解析保留为兼容，UI 不再暴露）；已保存 key 仍显示掩码、保持原样不动旧 key、删某行才移除该 key（掩码合并不变）；每行状态 = 该 key 最近健康（正常 / 冷却中 Ns / 最近失败 401·429·5xx·连接失败，绿/黄/红），开弹窗时按保存顺序对齐 `key_status`、新增行显示「未保存」
+- 改动面：纯前端 `app/static/index.html`——`editProvider` 建 `S.editKeyRows`（key+weight+status+isNew）、弹窗 key 块换成 `#f_keys_rows` 容器 + 添加按钮、新增 `renderKeyRows/addKeyRow/delKeyRow/_keyStatusHtml`（oninput 只写 state 不重渲染保焦点）、`saveProvider` 从 `S.editKeyRows` 收集 `api_keys`+`key_weights`（替代 `:N` 解析块）；后端零改动
+- 验证：`node --check` 过；隔离实例浏览器实测（打开弹窗逐行渲染 key+权重框+状态、添加/删除行、改权重保存 `key_weights` 整链往返）；全量 163 通过（R193 为纯前端，后端门禁不变）
+
 ## [2.1.2] - 2026-11-26
 
 ### 修复：视频任务状态查询参数镜像兼容（R180，生产反馈）
