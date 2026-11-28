@@ -18,7 +18,7 @@ flowchart TB
     route[路由 · 平台/模型 前缀、model_map 别名<br/>X-Upstream-Platform 强制平台 · 生成端点 model_kind 把关]
     think[思考控制 · 按模型开关<br/>关闭字段按平台自动选]
     trans[协议翻译 · OpenAI ⇄ Anthropic<br/>SSE 逐块（真流式）]
-    keys[多 key 轮换 · 401/429/5xx 换 key 重试<br/>出错 key 冷却 60s · 平台级出口代理]
+    keys[多 key 轮换 · 401/429/5xx 换 key 重试<br/>出错 key 分级冷却 · 可设权重 :N · 平台级出口代理]
     auth --> tenant --> route --> think --> trans --> keys
   end
 
@@ -91,7 +91,7 @@ reasoning.py ── 按「平台/模型」查思考策略：off/low/high/跟随�
 translate.py ── 协议翻译（仅当下游/上游协议不同时；参数线边界归一，
    │        如 reasoning_effort="max" 对非 OpenAI 官方上游降级 high）
    ▼
-gateway.py ── 选 key（多 key 轮换，出错 key 冷却 60s）
+gateway.py ── 选 key（多 key 轮换 / 权重 :N，出错 key 按错误分级冷却）
    │        → 平台级出口代理（http/https/socks5/socks5h，独立 client 池）
    │        → httpx 流式转发（SSE 逐块，客户端断开自动收尾）
    │        → 401/429/5xx 自动换 key 重试

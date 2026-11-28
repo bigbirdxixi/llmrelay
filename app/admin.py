@@ -511,39 +511,58 @@ async def upsert_provider(request: Request, _: None = Depends(auth)):
         raise HTTPException(400, "platform 不能为空")
     existing = reg.find(platform)
     keys = payload.get("api_keys")
+    kweights_in = payload.get("key_weights") if isinstance(payload.get("key_weights"), list) else []
+    def _inw(i):  # 提交的 key 第 i 行的权重（P1）：正整数取用，缺省/非法 = None（交给合并逻辑定）
+        v = kweights_in[i] if i < len(kweights_in) else None
+        try:
+            w = int(v)
+            return w if w > 0 else None
+        except (TypeError, ValueError):
+            return None
     if isinstance(keys, str):
         keys = [k.strip() for k in keys.replace("\r", "").split("\n")]
     if isinstance(keys, list):
         old = list(existing.api_keys) if existing else []
+        old_w = (list(existing.key_weights)
+                 if existing and len(existing.key_weights) == len(old) else [1] * len(old))
         submitted = [k.strip() for k in keys if isinstance(k, str) and k.strip()]
         if not submitted:
-            # 掩码框被清空：删不掉「自己看不到的明文」，保持现有 key，避免误清空
-            keys = old
+            # 掩码框被清空：删不掉「自己看不到的明文」，保持现有 key + 权重，避免误清空
+            keys, kw = old, old_w
         else:
             # 掩码行是前端把已保存 key 的掩码原样发回：按指纹匹配还原成明文，
-            # 新增/删行/换行都只影响对应那一条——混合提交不再整体替换丢旧 key（v2.0.2 修复）
-            merged, consumed = [], set()
-            for k in submitted:
+            # 新增/删行/换行都只影响对应那一条——混合提交不再整体替换丢旧 key（v2.0.2 修复）；
+            # P1：权重随行带走（掩码行改权重要在掩码后加 :N，未加则保留旧权重）
+            merged, mw, consumed = [], [], set()
+            for j, k in enumerate(submitted):
                 if _is_mask(k):
-                    i = next((j for j, o in enumerate(old)
-                              if j not in consumed and _mask(o) == k), None)
+                    i = next((mm for mm, o in enumerate(old)
+                              if mm not in consumed and _mask(o) == k), None)
                     if i is not None:
-                        merged.append(old[i]); consumed.add(i)
-                    # 匹配不到任何已存 key 的掩码（key 已被外部改动）→ 丢弃，绝不把掩码串当 key 存
+                        w = _inw(j) if _inw(j) is not None else old_w[i]
+                        merged.append(old[i]); mw.append(w); consumed.add(i)
+                        # 匹配不到任何已存 key 的掩码（key 已被外部改动）→ 丢弃，绝不把掩码串当 key 存
                 else:
-                    merged.append(k)
-            keys, seen = [], set()
-            for k in merged:
-                if k not in seen:
-                    seen.add(k)
-                    keys.append(k)
+                    merged.append(k); mw.append(_inw(j) or 1)
+            keys, kw, seen = [], [], set()
+            for kk, ww in zip(merged, mw):
+                if kk not in seen:
+                    seen.add(kk)
+                    keys.append(kk); kw.append(ww)
     elif existing is not None:
         keys = existing.api_keys
+        kw = (list(existing.key_weights) if len(existing.key_weights) == len(keys)
+              else [1] * len(keys))
     else:
-        keys = []
+        keys, kw = [], []
     single = payload.get("api_key")
     if isinstance(single, str) and single.strip() and not _is_mask(single):
-        keys = [single.strip()] + [k for k in keys if k != single.strip()]
+        s = single.strip()
+        keep_k = [k for k, _w in zip(keys, kw) if k != s]
+        keep_w = [w for k, w in zip(keys, kw) if k != s]
+        keys = [s] + keep_k
+        kw = [1] + keep_w
+    kw = [w if isinstance(w, int) and w > 0 else 1 for w in kw]   # 归一：缺省/非法一律 1
 
     proxy_raw = payload.get("proxy") if "proxy" in payload and payload.get("proxy") is not None \
         else ((existing.proxy if existing else "") or "")
@@ -560,6 +579,7 @@ async def upsert_provider(request: Request, _: None = Depends(auth)):
         "type": payload.get("type") or (existing.type if existing else "openai"),
         "base_url": (payload.get("base_url") or (existing.base_url if existing else "")).strip(),
         "api_keys": keys,
+        "key_weights": kw,   # v2.1.3 P1：与 api_keys 按下标对齐的权重（缺省全 1）
         "models": payload.get("models") if isinstance(payload.get("models"), list)
         else (existing.models if existing else []),
         "model_map": payload.get("model_map") if isinstance(payload.get("model_map"), dict)

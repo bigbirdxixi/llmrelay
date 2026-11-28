@@ -13,6 +13,24 @@
 ### 变更：日志详情弹窗渲染视频产物链接
 - 生成任务行 `output_info` 带 `url`（如视频状态查询 ok 行）时，详情弹窗渲染可点击「产物链接」（新窗口打开、`target=_blank rel=noopener`）；无链接的任务创建行保持旧文案（产物在上游任务侧轮询/查询）
 
+### 变更：上游 key 冷却按错误分级（R190，资源受限生产；60s 一刀切两头错配）
+- 根因：`registry.report` 对**任何**失败一律写 60s 平冷——401/403（key 真失效）60s 太短，死 key 每分钟复活、每轮请求都浪费一个 key 预算 + 一次往返去撞它；429 不解析 `retry-after`、同 key 0.5s/1s 快重试对分钟级配额几乎必再败；5xx/连接失败固定 60s，上游真挂掉时空转
+- 现语义（`_cd_duration` 分级 + `report` 签名加 `http_status`/`retry_after`）：401/403 → 长冷 30min（别再每轮偷流量）；429 → 取 `min(retry-after, 10s)`（无则 60s），且 retry-after>2s 时跳过同 key 快重试直接换 key；5xx/连接失败 → 指数退避 60s→120s→…封顶 10min；其他 4xx（参数/资源）不冷却（key 没坏）；成功需**连续成功 2 次**才彻底解冷（防刚解冷就被限流→再冷却的震荡）
+- 改动面：`registry.report/next_key/_cd_duration` + `gateway.send/send_get` 主失败分支（传 status + 在 aclose 前抓 retry-after）；顺带 `_send_multipart` 连接错走同套指数退避；聚合条目冷却（`report_aggregate`）保持 60s 不动
+- 回归测试 R190（场景：`_cd_duration` 各错误码定档 / 401 长冷区间 / 429+retry-after=3→~3s / 429 无 RA→60s / 5xx 指数 level 递增 / 404 不冷却 / 成功连击 2 次才解冷），全量 163 通过
+
+### 新增：上游 key 加权轮询（R191，配额分流：高配额 key 多吃流量）
+- 动机：多 key 配额不均时想按比例分流（高配额 key 多、免费/低配额 key 少），纯轮换做不到；加权只在「未冷却 key」里生效、与 R190 冷却分级正交
+- 配置面：**零新增面板**——编辑平台弹窗 key textarea 每行支持可选行尾 `:N`（`sk-…:3` = 3 倍流量），存成与 `api_keys` 下标对齐的 `key_weights`（缺省/短位=1）；**全权重 1 = 今天行为，零回归**；权重非密文、不加密
+- 选择算法（`registry.next_key` 虚拟节点法）：每 key 按权重铺 N 个槽位（单 key 上限 64 防拖爆）、RR 走过槽位并在冷却 key 上跳过 → 分布精确按比例、冷却出池自动重归一；实测 3:1:1 → 60/20/20
+- 持久化：`Upstream.key_weights` 字段 + `model_post_init` 去重对齐 + admin 保存掩码合并时权重随行带走（改权重要在掩码行加 `:N`、未加保留旧权重）+ 加密落盘路径不丢权重
+- 回归测试 R191（场景：3:1:1 分布 60/20/20 / 全权重缺省=纯轮换且相邻不重复 / 401 冷却的高权重 key 出池后剩余 1:1 重归一），全量 163 通过
+
+### 新增：上游 key 健康可见性（R192，排障一眼看出死 key / 被限流 key）
+- 动机：`key_status` 原先只暴露 cooling + 剩余秒数，用户看不出某 key 是 401 长期失效、429 被限流还是连接失败
+- 现语义：`registry.key_status` 每 key 追加 `last_status`（最近一次失败码，-1=连接失败/超时）/ `fail_level`（指数退避级）/ `weight`，经既有 `/api/health` 暴露；「编辑平台」弹窗 key 框下方逐 key 渲染「Key #N · 权重 · 正常 / 冷却中 Ns / 最近失败 401·429·5xx / 连接失败」（绿/黄/红）
+- 回归测试 R192（场景：key_status 暴露 last_status/weight/fail_level / 429 冷却中 / 连接失败 last_status=-1 fail_level=1；平台保存 key_weights=[3,1] 走 admin→upsert→加密落盘→热载整链往返 GET 回显 [3,1]），全量 163 通过
+
 ## [2.1.2] - 2026-11-26
 
 ### 修复：视频任务状态查询参数镜像兼容（R180，生产反馈）

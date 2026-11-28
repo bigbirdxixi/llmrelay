@@ -5710,3 +5710,129 @@ def test_r189_video_status_queries_logged(client, hdr, upstream_port):
         client.delete("/api/providers/r189vid", headers=hdr)
         client.delete("/api/providers/r189vid2", headers=hdr)
         client.delete("/api/providers/r189vid3", headers=hdr)
+# ---------------------------------------------------------------- R190 上游 key 冷却分级（v2.1.3 P0）
+def _standalone_reg(*ups):
+    """不碰活实例/不读文件：手搓 Registry 只初始化 next_key/report/key_status 用到的状态。"""
+    import threading
+    from app.registry import Registry
+    reg = Registry.__new__(Registry)
+    reg._lock = threading.RLock()
+    reg._rr = {}
+    reg._cooldown = {}
+    reg.upstreams = list(ups)
+    return reg
+
+
+def test_r190_cooldown_tiers_by_error_class(client, hdr):
+    """R190/P0：冷却按错误分级——401/403 长冷 30min、429 尊重 retry-after(封顶10s)、
+    5xx/连接失败指数退避、其他 4xx 不冷却；成功需连击 RELEASE_STREAK 次才彻底解冷。"""
+    import time
+    from app.registry import Upstream, CD_INVALID, CD_LIMITED, CD_RETRY_AFTER_CAP, CD_EXP_BASE, CD_EXP_CAP, RELEASE_STREAK
+    reg = _standalone_reg()
+    from app import registry as R
+
+    # _cd_duration 分级定档（纯函数，不碰状态）
+    assert R.Registry._cd_duration(401, None, 0)[0] == CD_INVALID
+    assert R.Registry._cd_duration(403, None, 0)[0] == CD_INVALID
+    assert R.Registry._cd_duration(429, "3", 0)[0] == 3.0          # retry-after=3s
+    assert R.Registry._cd_duration(429, "300", 0)[0] == CD_RETRY_AFTER_CAP  # 封顶 10s
+    assert R.Registry._cd_duration(429, None, 0)[0] == CD_LIMITED     # 无 retry-after 走基础 60s
+    assert R.Registry._cd_duration(500, None, 0)[0] == CD_EXP_BASE    # 500 一级=60s
+    assert R.Registry._cd_duration(500, None, 2)[0] == min(CD_EXP_BASE * 4, CD_EXP_CAP)  # 三级=240s
+    assert R.Registry._cd_duration(None, None, 0)[0] == CD_EXP_BASE   # 连接失败同 5xx 指数
+    assert R.Registry._cd_duration(404, None, 0)[0] == 0.0            # 其他 4xx 不冷却
+
+    up = Upstream.model_validate({"platform": "p", "base_url": "http://x",
+                                 "api_keys": ["a", "b"], "key_weights": [1, 1]})
+    reg.upstreams = [up]
+    now = time.time()
+    # 401 → 长冷：deadline 落在 ~30min 区间
+    reg.report(up, 0, False, http_status=401)
+    e = reg._cooldown[("p", 0)]
+    assert 1700 < (e["deadline"] - now) < 1900 and e["last_status"] == 401, e
+    # 401 死 key 会被 next_key 跳过（b 可用）
+    assert reg.next_key(up)[1] == 1
+    # 429 带 retry-after=3 → 冷却 ~3s
+    reg.report(up, 1, False, http_status=429, retry_after="3")
+    e1 = reg._cooldown[("p", 1)]
+    assert 2 < (e1["deadline"] - now) < 4 and e1["last_status"] == 429, e1
+    # 成功连击：把 (p,1) 冷却 deadline 拨到过去，验证需 RELEASE_STREAK 次成功才彻底解冷
+    reg._cooldown[("p", 1)] = {"deadline": now - 1, "level": 0, "streak": 0, "last_status": 429, "last_at": now}
+    reg.report(up, 1, True)
+    assert ("p", 1) in reg._cooldown and reg._cooldown[("p", 1)]["streak"] == 1, "一次成功不应彻底解冷"
+    reg.report(up, 1, True)
+    assert RELEASE_STREAK == 2 and ("p", 1) not in reg._cooldown, "连击达标后应彻底解冷"
+    # 其他 4xx（404）不算 key 失败：按健康上报、不写冷却
+    reg.report(up, 0, True)   # 先清掉上面 401 的长冷（连击 1 次还不够，直接清状态再验）
+    reg._cooldown.pop(("p", 0), None)
+    reg.report(up, 0, True)   # 非冷却 key 成功 → 无副作用（不写条目）
+    assert ("p", 0) not in reg._cooldown
+
+
+def test_r191_weighted_round_robin(client, hdr):
+    """R191/P1：加权轮询——权重 3:1:1 的 3 key 分布≈60/20/20；全权重 1=纯轮换零回归；
+    冷却的高权重 key 出池后剩余按 1:1 重归一。"""
+    from collections import Counter
+    from app.registry import Upstream
+    reg = _standalone_reg()
+    up = Upstream.model_validate({"platform": "w", "base_url": "http://x",
+                                  "api_keys": ["a", "b", "c"], "key_weights": [3, 1, 1]})
+    reg.upstreams = [up]
+    c = Counter()
+    for _ in range(6000):
+        c[reg.next_key(up)[1]] += 1
+    tot = sum(c.values())
+    r0, r1, r2 = c.get(0, 0) / tot, c.get(1, 0) / tot, c.get(2, 0) / tot
+    assert abs(r0 - 0.6) < 0.04, f"权重 3 的 key 应≈60%（实 {r0:.2f}）"
+    assert abs(r1 - 0.2) < 0.04 and abs(r2 - 0.2) < 0.04, (r1, r2)
+
+    # 全权重缺省 → 纯轮换（3 key 各 1/3，且相邻调用不重复）
+    up2 = Upstream.model_validate({"platform": "rr", "base_url": "http://x", "api_keys": ["x", "y", "z"]})
+    c2 = Counter()
+    last = None
+    for _ in range(300):
+        _, i = reg.next_key(up2)
+        c2[i] += 1
+        assert i != last, "纯轮换相邻两次不应选中同一 key"
+        last = i
+    assert abs(c2.get(0, 0) / 300 - 1 / 3) < 0.05, c2
+
+    # 冷却高权重 key 出池：a(权重3) 401 长冷后，只剩 b/c 且 1:1
+    reg.report(up, 0, False, http_status=401)
+    c3 = Counter()
+    for _ in range(2000):
+        c3[reg.next_key(up)[1]] += 1
+    assert c3.get(0, 0) == 0, "冷却中的 key 不应被选中"
+    assert abs(c3.get(1, 0) / 2000 - 0.5) < 0.06 and abs(c3.get(2, 0) / 2000 - 0.5) < 0.06, c3
+
+
+def test_r192_key_health_visible_and_weights_persist(client, hdr, upstream_port):
+    """R192/P2 + P1 持久化：① key_status 暴露 last_status/weight/fail_level；
+    ② 平台保存 key_weights 走「admin→upsert→Upstream→加密/落盘→热载」整链往返。"""
+    from app.registry import Upstream
+    from app import registry as R
+    reg = _standalone_reg()
+    up = Upstream.model_validate({"platform": "h", "base_url": "http://x",
+                                  "api_keys": ["a", "b", "c"], "key_weights": [5, 1, 1]})
+    reg.upstreams = [up]
+    reg.report(up, 1, False, http_status=429)
+    reg.report(up, 2, False, http_status=None)   # 连接失败 → last_status=-1
+    ks = {x["index"]: x for x in reg.key_status() if x["platform"] == "h"}
+    assert ks[0]["cooling"] is False and ks[0]["weight"] == 5, ks[0]
+    assert ks[1]["cooling"] is True and ks[1]["last_status"] == 429, ks[1]
+    assert ks[2]["last_status"] == -1 and ks[2]["fail_level"] == 1, ks[2]
+
+    # P1 持久化往返：建带权重的平台 → GET 回显权重（含加密路径不丢 key_weights）
+    rp = client.post("/api/providers", headers=hdr, json={
+        "platform": "r192w", "name": "R192 权重持久", "type": "openai",
+        "base_url": f"http://127.0.0.1:{upstream_port}/v1",
+        "api_keys": ["kA", "kB"], "key_weights": [3, 1], "models": ["r192m"]})
+    assert rp.status_code == 200, rp.text
+    try:
+        got = next((p for p in client.get("/api/providers", headers=hdr).json()["data"]
+                     if p["platform"] == "r192w"), None)
+        assert got is not None, "平台应能查到"
+        assert got.get("key_weights") == [3, 1], f"key_weights 应整链往返，实 {got.get('key_weights')}"
+        assert got.get("api_keys") and len(got["api_keys"]) == 2, "两 key 都在"
+    finally:
+        client.delete("/api/providers/r192w", headers=hdr)

@@ -292,18 +292,30 @@ class Gateway:
                     # 还是 400 → 走下面常规错误路径
                 with contextlib.suppress(Exception):
                     last_body = await resp.aread()
+                # P0：429 抓 retry-after（换 key / 定冷却用）——须在 aclose 前读头
+                retry_after = resp.headers.get("retry-after") if resp.status_code == 429 else None
                 with contextlib.suppress(Exception):
                     await resp.aclose()
                 last_status = resp.status_code
                 transient = resp.status_code in (408, 409, 425, 429) or resp.status_code >= 500
                 switch_key = resp.status_code in (401, 403)
-                reg.report(up, idx, not (transient or switch_key))
-                if not (transient or switch_key):
-                    break  # 其他 4xx：参数/资源问题，重发没意义
-                if transient and t < MAX_TRANSIENT:
-                    await asyncio.sleep(0.5 * (t + 1))   # 0.5s / 1s 退避后同 key 重试
-                    continue
-                break  # 重试预算用完（或 401/403）→ 换下一个 key
+                if transient or switch_key:
+                    reg.report(up, idx, False, http_status=resp.status_code, retry_after=retry_after)
+                    fast = transient and t < MAX_TRANSIENT
+                    if fast and retry_after:
+                        try:
+                            ra = float(retry_after)
+                        except (TypeError, ValueError):
+                            ra = 0.0
+                        if ra > 2:      # 上游要求等 >2s（限流）：不堆同 key 快重试，直接换下一个 key
+                            fast = False
+                    if fast:
+                        await asyncio.sleep(0.5 * (t + 1))   # 0.5s / 1s 退避后同 key 重试
+                        continue
+                    break  # 重试预算用完（或 401/403）→ 换下一个 key
+                else:
+                    reg.report(up, idx, True)   # 其他 4xx：参数/资源问题，key 没坏、不冷却
+                    break
         raise UpstreamError(last_status, last_body, up.platform, key_hint=hint)
 
     async def send_get(self, reg, up: Upstream, url: str, params: dict, *,
@@ -338,18 +350,30 @@ class Gateway:
                     return resp
                 with contextlib.suppress(Exception):
                     last_body = await resp.aread()
+                # P0：与 send 同一套错误分级（GET 罕见 429，同样抓 retry-after 定冷却）
+                retry_after = resp.headers.get("retry-after") if resp.status_code == 429 else None
                 with contextlib.suppress(Exception):
                     await resp.aclose()
                 last_status = resp.status_code
                 transient = last_status in (408, 409, 425, 429) or last_status >= 500
                 switch_key = last_status in (401, 403)
-                reg.report(up, idx, not (transient or switch_key))
-                if not (transient or switch_key):
-                    break  # 其他 4xx：参数/资源问题，重发没意义
-                if transient and t < MAX_TRANSIENT:
-                    await asyncio.sleep(0.5 * (t + 1))
-                    continue
-                break  # 重试预算用完（或 401/403）→ 换下一个 key
+                if transient or switch_key:
+                    reg.report(up, idx, False, http_status=last_status, retry_after=retry_after)
+                    fast = transient and t < MAX_TRANSIENT
+                    if fast and retry_after:
+                        try:
+                            ra = float(retry_after)
+                        except (TypeError, ValueError):
+                            ra = 0.0
+                        if ra > 2:
+                            fast = False
+                    if fast:
+                        await asyncio.sleep(0.5 * (t + 1))
+                        continue
+                    break  # 重试预算用完（或 401/403）→ 换下一个 key
+                else:
+                    reg.report(up, idx, True)   # 其他 4xx：参数/资源问题，key 没坏、不冷却
+                    break
         raise UpstreamError(last_status, last_body, up.platform, key_hint=hint)
 
     async def relay_aggregate(self, *, in_fmt: str, kind: str, body: dict,

@@ -17,6 +17,15 @@ from . import pricing as P
 
 log = logging.getLogger("relay")
 
+# v2.1.3 P0/P1：上游 key 轮换策略常量（详见 next_key / report / _cd_duration）
+MAX_KEY_SLOTS = 64          # P1 加权：每个 key 虚拟节点数上限（防权重把选择循环拖爆）
+CD_INVALID = 1800          # P0：401/403（key 失效/无权限）长冷 30min——别再每轮偷流量
+CD_LIMITED = 60            # P0：429 基础冷却（无 retry-after 时）
+CD_RETRY_AFTER_CAP = 10.0  # P0：429 的 retry-after 解析封顶（超过封顶不等同 key 重试、直接换 key）
+CD_EXP_BASE = 60           # P0：5xx/连接失败指数退避基数
+CD_EXP_CAP = 600          # P0：指数退避封顶 10min
+RELEASE_STREAK = 2        # P0：冷却中的 key 需连续成功 N 次才彻底解冷（防「一限流就抖」）
+
 
 class Upstream(BaseModel):
     platform: str  # 唯一 id，客户端可用 "platform/model" 前缀强制路由
@@ -25,6 +34,7 @@ class Upstream(BaseModel):
     base_url: str  # 例如 https://api.deepseek.com/v1 或 https://api.anthropic.com
     api_key: str = ""  # 单 key 便捷写法
     api_keys: list[str] = Field(default_factory=list)  # 多 key 轮换
+    key_weights: list[int] = Field(default_factory=list)  # v2.1.3 P1：按 key 顺序对齐的权重（缺省/短位=1=纯轮换）
     enc_keys: list[str] = Field(default_factory=list)  # v1.1.1：加密存储的 key（base64url AES-GCM 密文，K_t 派生自主密钥 S）
     models: list[str] = Field(default_factory=list)  # 该平台提供的模型名
     model_map: dict[str, str] = Field(default_factory=dict)  # 客户端模型名 -> 上游模型名
@@ -49,14 +59,25 @@ class Upstream(BaseModel):
 
     def model_post_init(self, __context) -> None:  # noqa: D401
         merged = ([self.api_key] + list(self.api_keys)) if self.api_key else list(self.api_keys)
+        mweights = ([1] + list(self.key_weights)) if self.api_key else list(self.key_weights)
+        while len(mweights) < len(merged):
+            mweights.append(1)
+        mweights = mweights[: len(merged)]
         seen: set[str] = set()
         keys: list[str] = []
-        for k in merged:
+        weights: list[int] = []
+        for k, w in zip(merged, mweights):
             k = (k or "").strip()
             if k and k not in seen:
                 seen.add(k)
                 keys.append(k)
+                try:
+                    w = int(w)
+                except (TypeError, ValueError):
+                    w = 1
+                weights.append(max(1, min(w, MAX_KEY_SLOTS)))
         self.api_keys = keys
+        self.key_weights = weights
         self.base_url = (self.base_url or "").strip().rstrip("/")
 
     @property
@@ -112,7 +133,7 @@ class Registry:
         self._cipher = cipher  # v1.1.1：该租户的 K_t（KeyCipher）；None=不加密（测试/老代码直建）
         self._lock = threading.RLock()
         self._rr: dict[str, int] = {}
-        self._cooldown: dict[tuple[str, int], float] = {}
+        self._cooldown: dict[tuple[str, int], dict] = {}  # v2.1.3 P0：值改 (deadline/level/streak/last_status/last_at)
         self.upstreams: list[Upstream] = []
         self._raw: list[dict] = []
         self.client_map: dict[str, str] = {}
@@ -822,38 +843,103 @@ class Registry:
     def reasoning_policy(cls, up: Upstream, model: str) -> str:
         return cls.reasoning_rule(up, model)[0]
 
-    # ---------- key 轮换 / 冷却 ----------
+    # ---------- key 轮换 / 冷却（v2.1.3 P0/P1：错误分级冷却 + 加权轮询 + 健康可见） ----------
+    @staticmethod
+    def _cd_duration(status, retry_after, level: int) -> tuple[float, int]:
+        """按错误级别定冷却时长（P0）：返回 (时长秒, 新指数退避级)。
+        - 连接失败/超时（status=None）与 5xx/408/409/425 → 指数退避 60s→120s→…封顶 600s，level 递增
+        - 401/403（key 失效/无权限）→ 长冷 30min（别再每轮偷流量）
+        - 429（限流）→ 有 retry-after 取 min(retry-after, 10s)，无则 60s
+        - 其他 4xx（参数/资源）→ 0（不算 key 的锅，网关侧本就按健康上报）"""
+        if status is None or status in (408, 409, 425) or status >= 500:
+            d = min(CD_EXP_BASE * (2 ** level), CD_EXP_CAP)
+            return float(d), level + 1
+        if status in (401, 403):
+            return float(CD_INVALID), 0
+        if status == 429:
+            ra = 0.0
+            if retry_after is not None:
+                try:
+                    ra = float(retry_after)
+                except (TypeError, ValueError):
+                    ra = 0.0
+            ra = max(0.0, min(ra, CD_RETRY_AFTER_CAP))
+            return (ra if ra > 0 else float(CD_LIMITED)), 0
+        return 0.0, 0
+
     def next_key(self, up: Upstream) -> tuple[str, int]:
-        """轮询取一个未冷却的 key；全部冷却时退回轮询位（宁可试错）。"""
+        """P1 加权轮询：在「未冷却 key」上按权重取（虚拟节点法，全权重 1 = 纯轮换零回归）；
+        P0 冷却跳过：命中 _cd_duration 写下的 deadline 的 key 本轮不选；全冷却仍回退轮询位（宁可试错）。"""
         with self._lock:
             n = len(up.api_keys)
             if n == 0:
                 raise RuntimeError(f"平台 {up.platform} 没有配置 api key")
-            start = self._rr.get(up.platform, 0) % n
+            weights = up.key_weights
+            if len(weights) < n:
+                weights = weights + [1] * (n - len(weights))
+            slots: list[int] = []
+            for i in range(n):
+                try:
+                    w = int(weights[i])
+                except (TypeError, ValueError):
+                    w = 1
+                slots.extend([i] * max(1, min(w, MAX_KEY_SLOTS)))
+            m = len(slots)
             now = time.time()
-            for k in range(n):
-                idx = (start + k) % n
-                if self._cooldown.get((up.platform, idx), 0.0) <= now:
-                    self._rr[up.platform] = idx + 1
+            start = self._rr.get(up.platform, 0) % m
+            for k in range(m):
+                idx = slots[(start + k) % m]
+                e = self._cooldown.get((up.platform, idx))
+                if e is None or e["deadline"] <= now:
+                    self._rr[up.platform] = (start + k + 1) % m
                     return up.api_keys[idx], idx
-            self._rr[up.platform] = start + 1
-            return up.api_keys[start], start
+            # 全部冷却 → 从轮询位再试（宁可试错）
+            idx = slots[start % m]
+            self._rr[up.platform] = (start + 1) % m
+            return up.api_keys[idx], idx
 
-    def report(self, up: Upstream, idx: int, ok: bool) -> None:
+    def report(self, up: Upstream, idx: int, ok: bool,
+               http_status: Optional[int] = None, retry_after=None) -> None:
+        """P0 错误分级冷却：ok=False 按 http_status 定级别（连接错 http_status=None→指数退避）；
+        ok=True 需连续成功 RELEASE_STREAK 次才彻底解冷（防刚解冷就被限流、再冷却的震荡）。"""
         with self._lock:
-            if not ok:
-                self._cooldown[(up.platform, idx)] = time.time() + 60.0
+            k = (up.platform, idx)
+            now = time.time()
+            cur = self._cooldown.get(k)
+            if ok:
+                if cur is None:
+                    return
+                streak = cur.get("streak", 0) + 1
+                if streak >= RELEASE_STREAK:
+                    self._cooldown.pop(k, None)
+                else:
+                    cur["streak"] = streak  # 保留条目跟踪连击；deadline 已过则 next_key 不再跳它
             else:
-                self._cooldown.pop((up.platform, idx), None)
+                dur, level = self._cd_duration(http_status, retry_after,
+                                                (cur.get("level", 0) if cur else 0))
+                self._cooldown[k] = {
+                    "deadline": now + dur, "level": level, "streak": 0,
+                    "last_status": -1 if http_status is None else int(http_status),
+                    "last_at": now,
+                }
 
     def key_status(self) -> list[dict]:
+        """P2 健康可见：每个 key 的冷却状态 + 权重 + 最近一次失败码（-1=连接失败/超时）。"""
         now = time.time()
         out: list[dict] = []
         for up in self.upstreams:
+            w = up.key_weights
             for i, _k in enumerate(up.api_keys):
-                cd = self._cooldown.get((up.platform, i), 0.0)
-                out.append({"platform": up.platform, "index": i,
-                            "cooling": cd > now, "cooldown_left_s": max(0, round(cd - now))})
+                e = self._cooldown.get((up.platform, i))
+                cooling = bool(e and e["deadline"] > now)
+                out.append({
+                    "platform": up.platform, "index": i,
+                    "cooling": cooling,
+                    "cooldown_left_s": max(0, round(e["deadline"] - now)) if e else 0,
+                    "last_status": e["last_status"] if e else None,
+                    "fail_level": e["level"] if e else 0,
+                    "weight": w[i] if i < len(w) else 1,
+                })
         return out
 
 
