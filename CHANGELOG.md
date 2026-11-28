@@ -2,6 +2,8 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/)，版本号用 SemVer。
 
+## [2.1.3] - 2026-11-28
+
 ## [2.1.2] - 2026-11-26
 
 ### 修复：视频任务状态查询参数镜像兼容（R180，生产反馈）
