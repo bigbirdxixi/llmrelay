@@ -263,6 +263,24 @@ async def custom_video_status(request: Request):
     return {"video_id": qp.get("video_id"), "status": "completed"}
 
 
+@app.get("/r189_video_status")
+async def r189_video_status(request: Request):
+    """R189: Agnes 式扁平任务状态（顶层 id/status/progress/url）；video_id=t-404 模拟任务不存在。"""
+    qp = dict(request.query_params)
+    _record("/r189_video_status[GET]", qp)
+    if qp.get("video_id") == "t-404":
+        return JSONResponse(status_code=404, content={"error": "task not found: t-404"})
+    return {"id": f"task-{qp.get('video_id')}", "status": "completed", "progress": 100,
+            "url": "https://fake.example/r189-vid.mp4", "seconds": 10}
+
+
+@app.get("/r189_video_status_plain")
+async def r189_video_status_plain(request: Request):
+    """R189: 部分上游状态查询返回非 JSON 200（纯文本）→ 日志回落记 bytes/ct。"""
+    _record("/r189_video_status_plain[GET]", dict(request.query_params))
+    return Response(content=b"task t-plain: completed (10s)", media_type="text/plain")
+
+
 @app.post("/v1/audio/speech")
 async def audio_speech(request: Request):
     body = await request.json()

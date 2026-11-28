@@ -2448,7 +2448,8 @@ function logDetail(i){
       else if(oi.audio_bytes != null)
         genOut = `<div style="font-size:12px;color:var(--dim);margin-bottom:12px">音频文件 ${nf(oi.audio_bytes)} 字节${oi.content_type ? "（" + esc(oi.content_type) + "）" : ""}——文件经 relay 原样透传，不存档，可回看字节数/类型</div>`;
       else if(oi.id)
-        genOut = `<div style="font-size:12px;color:var(--dim);margin-bottom:12px">生成任务 id：<span class="mono">${esc(oi.id)}</span>${oi.status ? " · 状态 " + esc(oi.status) : ""}（产物在上游任务侧，可用上游 API 轮询/查询）</div>`;
+        genOut = `<div style="font-size:12px;color:var(--dim);margin-bottom:12px">生成任务 id：<span class="mono">${esc(oi.id)}</span>${oi.status ? " · 状态 " + esc(oi.status) : ""}${oi.url ? "" : "（产物在上游任务侧，可用上游 API 轮询/查询）"}</div>
+        ${oi.url ? `<div style="font-size:12px;color:var(--dim);margin-bottom:4px">产物链接</div><a class="mono" target="_blank" rel="noopener" href="${esc(oi.url)}" style="font-size:12.5px;word-break:break-all;color:var(--accent,#7aa2f7);text-decoration:underline">${esc(oi.url)}</a>` : ""}`;
     }
   }catch(e){}
   // 生成类模型（如 zhipu 图像模型）报「不支持 SSE」→ 给出可操作的提示

@@ -13,7 +13,7 @@ from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import config
@@ -548,13 +548,41 @@ async def videos(request: Request):
     return await _generate_endpoint(request, "videos")
 
 
+def _video_status_output_info(data: Any, content: bytes, ct: str) -> str:
+    """R189（v2.1.3）：视频状态查询 ok 行的 output_info（日志页留痕任务生命周期）：
+    捕获任务状态/进度/产物链接——扁平 Agnes 式（顶层 id/status/progress/url）取键值；
+    嵌套 content[].url / data[].url 取首条链接；JSON 解析不出时回落记 bytes/ct（生成端点体例）。"""
+    node = data
+    if isinstance(node, list):
+        node = next((it for it in node if isinstance(it, dict)), None)
+    if isinstance(node, dict):
+        keys = ("id", "video_id", "task_id", "model", "model_name", "status", "progress", "url", "error", "seconds")
+        keep = {k: node[k] for k in keys if node.get(k) not in (None, "")}
+        if "url" not in keep:
+            for lk in ("content", "data"):
+                arr = node.get(lk)
+                if isinstance(arr, list):
+                    for it in arr:
+                        if isinstance(it, dict) and it.get("url"):
+                            keep["url"] = it["url"]
+                            break
+                if "url" in keep:
+                    break
+        if keep:
+            return json.dumps(keep, ensure_ascii=False)
+    return json.dumps({"bytes": len(content or b""), "content_type": (ct or "")[:100]}, ensure_ascii=False)
+
+
 @app.get("/v1/videos")
 async def videos_status(request: Request):
     """视频任务状态查询（v2.0.0，GET 透传）：query 参数原样转发上游，
     model/model_name 自动替换为上游模型名（别名→上游名，与创建端点同语义）；
     查询 URL 取 extra.videos_status_path（默认与创建同路径 /videos，可给完整 URL，
     如 Agnes 的 https://apihub.agnes-ai.com/agnesapi）。
-    查询是高频轮询：成功/上游错误不写请求日志（避免刷屏），本地校验 4xx 照记。"""
+    R189（v2.1.3，生产反馈）：成功落 ok 行（output_info 捕获任务状态/产物链接）、
+    上游错误落 error 行（含上游原始报错）——与创建端点对称；v2.0.0 早期「高频轮询
+    不落请求日志防刷屏」废止，量大用日志页时间范围/平台筛选控制。状态查询为只读，
+    不产生费用（行 cost=0）。本地校验 4xx 照旧落 error 行。"""
     user, reason = authenticate(request)
     if reason:
         return _auth_error("openai", reason, bearer_token(request), str(request.url.path), request)
@@ -618,9 +646,23 @@ async def videos_status(request: Request):
         params["model"] = params["model_name"]
     if "task_id" in params and "video_id" not in params:
         params["video_id"] = params["task_id"]
+    request_id = new_request_id()
+    started_at = time.perf_counter()
     try:
         resp = await gw.send_get(reg, upstream, upstream.url_for("videos_status"), params)
     except UpstreamError as exc:
+        # R189（v2.1.3）：状态查询上游错误 → 落 error 行（与创建端点对称；v2.0.0「不落日志」废止），
+        # 携带上游原始报错文本，客户端仍拿对应 4xx/502 透传。
+        with contextlib.suppress(Exception):
+            request.app.state.store.record(
+                request_id=request_id, platform=upstream.platform, model=up_model,
+                model_alias=model, in_format="openai", status="error",
+                http_status=exc.status if exc.status < 500 else 502,
+                error=exc.message()[:800],
+                latency_ms=int((time.perf_counter() - started_at) * 1000),
+                client_ip=ip, user_id=(user or {}).get("id"),
+                client=(user or {}).get("email") or "", dkey_id=(user or {}).get("_key_id"),
+                key_hint=getattr(exc, "key_hint", "") or "")
         return error_response("openai", exc.status if exc.status < 500 else 502,
                               f"上游调用失败: {exc.message()}", "upstream_error")
     ct = str(resp.headers.get("content-type") or "")
@@ -628,11 +670,30 @@ async def videos_status(request: Request):
     if "json" in ct.lower():
         with contextlib.suppress(Exception):
             data = resp.json()
+    content = b""
+    if data is None:
+        content = await resp.aread()
+        with contextlib.suppress(Exception):
+            await resp.aclose()
+    key_hint, key_index = "", 0
+    with contextlib.suppress(Exception):
+        key_hint = resp.extensions.get("relay_key_hint") or ""
+        key_index = int(resp.extensions.get("relay_key_index") or 0)
+    # R189（v2.1.3）：成功状态查询 → 落 ok 行（v2.0.0 早期「高频轮询不写请求日志」废止，
+    # 生产反馈：拿到产物链接也要留痕）。只读查询不产生费用（直连 store.record → cost=0），
+    # 与创建端点日志口径对称（平台/上游模型/客户端别名/账号/key_hint）。
+    with contextlib.suppress(Exception):
+        request.app.state.store.record(
+            request_id=request_id, platform=upstream.platform, model=up_model,
+            model_alias=model, in_format="openai", status="ok",
+            http_status=resp.status_code,
+            latency_ms=int((time.perf_counter() - started_at) * 1000),
+            client_ip=ip, user_id=(user or {}).get("id"),
+            client=(user or {}).get("email") or "", dkey_id=(user or {}).get("_key_id"),
+            key_hint=key_hint, key_index=key_index,
+            output_info=_video_status_output_info(data, content, ct)[:4000])
     if data is not None:
         return JSONResponse(content=data)
-    content = await resp.aread()
-    with contextlib.suppress(Exception):
-        await resp.aclose()
     return Response(content=content, media_type=ct or "application/octet-stream")
 
 

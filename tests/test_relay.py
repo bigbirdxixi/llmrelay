@@ -4129,7 +4129,8 @@ def test_r138_local_4xx_logged(client, hdr, upstream_port):
 def test_r139_video_status_get_passthrough(client, hdr, upstream_port):
     """GET /v1/videos?model_name=..&video_id=.. 透传上游查询：
     别名替换为上游模型名；query 原样转发；extra.videos_status_path 完整 URL 覆盖；
-    缺 model 400 / 未知模型 404 / kind 不匹配 400（均落 error 行）；成功 GET 不落日志（防轮询刷屏）。"""
+    缺 model 400 / 未知模型 404 / kind 不匹配 400（均落 error 行）；成功 GET 落 ok 行
+    （R189，v2.1.3：v2.0.0「防轮询刷屏」决定废止，日志页留痕产物链接）。"""
     from tests import fake_upstream
     r1 = client.post("/api/providers", headers=hdr, json={
         "platform": "r139vid", "name": "R139 video(fake)", "type": "openai",
@@ -4164,11 +4165,15 @@ def test_r139_video_status_get_passthrough(client, hdr, upstream_port):
         got = [x for x in fake_upstream.RECEIVED if x["path"] == "/custom_video_status[GET]"]
         assert got and got[0]["body"].get("video_id") == "t-2", got
         assert got[0]["body"].get("model") == "vid2-model", got  # model 参数也被替换
-        # 成功 GET 不落请求日志（轮询防刷屏）
-        rows = [x for x in store.recent(5)
-                if x.get("model") in ("vid-model", "vid2-model")
-                and x.get("in_format") == "openai"]
-        assert not rows, "GET 状态查询成功不应写请求日志"
+        # R189（v2.1.3）：成功 GET 状态查询落 ok 行（v2.0.0「防轮询刷屏」决定废止）：
+        # 默认路径响应含嵌套 content[].url → output_info 捕获状态 + 产物链接
+        rows = store.recent(50, platform="r139vid", model="vid-model", status="ok")
+        assert rows and "vid-out.mp4" in (rows[0].get("output_info") or ""), \
+            f"R189: 成功状态查询应落 ok 行（含产物链接）: {rows[:1]}"
+        # 完整 URL 覆盖（custom 响应无 url）→ ok 行捕获任务状态
+        rows2 = store.recent(50, platform="r139vid2", model="vid2-model", status="ok")
+        assert rows2 and "completed" in (rows2[0].get("output_info") or ""), \
+            f"R189: 成功状态查询（videos_status_path 覆盖）应落 ok 行: {rows2[:1]}"
         # 缺 model → 400 + error 行
         rm = client.get("/v1/videos", params={"video_id": "t-3"}, headers=bh)
         assert rm.status_code == 400 and "missing_model" in rm.text, rm.text
@@ -5639,3 +5644,69 @@ def test_r188_gbn_default_thinking_only(client, hdr, upstream_port):
         assert len(hits2) - n_before == 3, f"思考档流 GBN 窗口 3 应 3 命中: {hits2}"
     finally:
         client.delete("/api/providers/r188plat", headers=hdr)
+
+# ---------------------------------------------------------------- R189 视频状态查询落请求日志（v2.1.3）
+def test_r189_video_status_queries_logged(client, hdr, upstream_port):
+    """R189: GET /v1/videos 状态查询落请求日志（生产反馈：生成视频任务后通过状态查询
+    拿到产物链接，日志页却无任何记录——v2.0.0 早期「高频轮询不落日志防刷屏」废止）：
+
+    - 成功（JSON）→ ok 行：output_info 捕获任务状态/进度/产物链接（扁平 Agnes 式顶层
+      url、嵌套 content[].url 两种形态都取到），记法与创建端点对称（平台/上游模型/
+      客户端模型别名/账号）；只读查询不产生费用：行 cost=0（R181 计价规则不重复收）
+    - 上游错误（任务不存在 404）→ error 行（含上游原始报错文本），客户端仍拿 404 透传
+    - 非 JSON 200 响应 → ok 行，output_info 回落记 bytes/ct
+    - R139 旧断言「GET 成功不落日志」被本条翻转（R139 测试断言已同步更新）"""
+    rp = client.post("/api/providers", headers=hdr, json={
+        "platform": "r189vid", "name": "R189 视频·扁平状态(fake)", "type": "openai",
+        "base_url": f"http://127.0.0.1:{upstream_port}/v1", "api_keys": ["pk"],
+        "models": ["vid-r189"],
+        "extra": {"model_kind": {"vid-r189": "video"},
+                  "videos_status_path": f"http://127.0.0.1:{upstream_port}/r189_video_status"}})
+    assert rp.status_code == 200, rp.text
+    rp2 = client.post("/api/providers", headers=hdr, json={
+        "platform": "r189vid2", "name": "R189 视频·纯文本(fake)", "type": "openai",
+        "base_url": f"http://127.0.0.1:{upstream_port}/v1", "api_keys": ["pk"],
+        "models": ["vid-r189b"],
+        "extra": {"model_kind": {"vid-r189b": "video"},
+                  "videos_status_path": f"http://127.0.0.1:{upstream_port}/r189_video_status_plain"}})
+    assert rp2.status_code == 200, rp2.text
+    rp3 = client.post("/api/providers", headers=hdr, json={
+        "platform": "r189vid3", "name": "R189 视频·嵌套状态(fake)", "type": "openai",
+        "base_url": f"http://127.0.0.1:{upstream_port}/v1", "api_keys": ["pk"],
+        "models": ["vid-r189c"],
+        "extra": {"model_kind": {"vid-r189c": "video"}}})
+    assert rp3.status_code == 200, rp3.text
+    bh = {"authorization": f"Bearer {conftest._TEST_API_KEY}"}
+    store = client.app.state.store
+    try:
+        # ① 扁平 Agnes 式成功 → ok 行（顶层 url 捕获；只读不计费）
+        r1 = client.get("/v1/videos", params={"model": "r189vid/vid-r189", "video_id": "t-ok"}, headers=bh)
+        assert r1.status_code == 200, r1.text
+        rows = store.recent(50, platform="r189vid", model="vid-r189", status="ok")
+        assert rows, "R189: 成功状态查询应落 ok 行（日志页有记录）"
+        assert "r189-vid.mp4" in (rows[0].get("output_info") or ""), rows[0].get("output_info")
+        assert rows[0]["cost"] == 0, "状态查询为只读，不应计费（cost 应为 0）"
+        assert rows[0]["model_alias"] == "r189vid/vid-r189", rows[0]
+        # ② 上游 404（任务不存在）→ error 行（含上游原始报错），客户端仍拿 404
+        r2 = client.get("/v1/videos", params={"model": "r189vid/vid-r189", "video_id": "t-404"}, headers=bh)
+        assert r2.status_code == 404, r2.text
+        erows = store.recent(50, platform="r189vid", model="vid-r189", status="error")
+        assert erows and "task not found" in (erows[0].get("error") or ""), \
+            f"R189: 状态查询上游错误应落 error 行（含原始报错）: {[x.get('error') for x in erows[:2]]}"
+        assert erows[0]["http_status"] == 404, erows[0]
+        # ③ 非 JSON 200 → ok 行（output_info 回落 bytes/ct）
+        r3 = client.get("/v1/videos", params={"model": "r189vid2/vid-r189b", "video_id": "t-plain"}, headers=bh)
+        assert r3.status_code == 200, r3.text
+        rows3 = store.recent(50, platform="r189vid2", model="vid-r189b", status="ok")
+        assert rows3 and "text/plain" in (rows3[0].get("output_info") or ""), \
+            f"R189: 非 JSON 状态响应应落 ok 行（bytes/ct 回落）: {rows3[:1]}"
+        # ④ 嵌套 content[].url（R139 旧约定形态）→ 也捕获到链接
+        r4 = client.get("/v1/videos", params={"model": "r189vid3/vid-r189c", "video_id": "t-nest"}, headers=bh)
+        assert r4.status_code == 200, r4.text
+        rows4 = store.recent(50, platform="r189vid3", model="vid-r189c", status="ok")
+        assert rows4 and "vid-out.mp4" in (rows4[0].get("output_info") or ""), \
+            f"R189: 嵌套 content[].url 也应捕获到产物链接: {rows4[:1]}"
+    finally:
+        client.delete("/api/providers/r189vid", headers=hdr)
+        client.delete("/api/providers/r189vid2", headers=hdr)
+        client.delete("/api/providers/r189vid3", headers=hdr)
