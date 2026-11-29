@@ -9,10 +9,12 @@
 > 基于 FastAPI + httpx + SQLite，无重型依赖，单进程即可跑。
 
 <p align="center">
-  <img src="docs/screenshots/overview.png" width="520" alt="概览：今日 KPI + 费用等式 + 星期×时段热力图 + 地域访问地图（多城市热点 + 境外 Top5）">
-  <img src="docs/screenshots/stats.png" width="520" alt="用量统计：区间 KPI + 聚合明细 + 曲线 + 热力图 + 错误摘要">
-  <img src="docs/screenshots/logs.png" width="520" alt="请求日志：全量筛选 + 状态徽章 + 下游 Key + 来源 IP">
-  <img src="docs/screenshots/platforms.png" width="520" alt="上游平台：4 平台管理 + 全量模型 + 预设模板">
+  <img src="docs/screenshots/overview.png" width="520" alt="概览：今日 KPI + 费用等式（5 分项）+ 星期×时段热力图 + 地域访问地图（多城市热点 + 境外 Top5）">
+  <img src="docs/screenshots/stats.png" width="520" alt="用量统计：每日费用曲线（按模型）+ 费用构成（请求费/输入/缓存/输出/秒费堆叠）+ token 曲线 + 模型分布">
+  <img src="docs/screenshots/platforms.png" width="520" alt="上游平台：4 平台管理（多 key 加权）+ 聚合模型 + 全量可用模型">
+  <img src="docs/screenshots/platform-edit.png" width="520" alt="编辑平台弹窗：逐 key 权重输入 + 最近状态 + 模型行价格规则/思考模式列 + 高级配置 JSON">
+  <img src="docs/screenshots/logs.png" width="520" alt="请求日志：近 15 分钟默认 + 列头多选筛选 + 状态徽章 + 下游 Key + 来源 IP">
+  <img src="docs/screenshots/settings.png" width="520" alt="设置：我的 API Key（余额限额 / 累计消费 / 超限拦截标记）+ 价格规则（请求费/输入/缓存/输出/秒费）">
 </p>
 
 ## 为什么做
