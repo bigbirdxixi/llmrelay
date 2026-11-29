@@ -13,7 +13,7 @@ flowchart TB
 
   subgraph Relay[LLM Relay · 单进程]
     direction TB
-    auth[鉴权 · 账号 / API Key<br/>Cookie 会话或 Bearer]
+    auth[鉴权 · 账号 / API Key<br/>Cookie 会话或 Bearer · 下游 key 余额限额（负 403）]
     tenant[租户配置 · 一账号一份上游配置<br/>文件 5 秒热加载]
     route[路由 · 平台/模型 前缀、model_map 别名<br/>X-Upstream-Platform 强制平台 · 生成端点 model_kind 把关]
     think[思考控制 · 按模型开关<br/>关闭字段按平台自动选]
@@ -29,14 +29,14 @@ flowchart TB
     u3[Ollama 本地 / 私有部署]
   end
 
-  store[(SQLite relay.db<br/>每请求一行：用量 / 延迟 / 错误<br/>生成产物 output_info（截断文本，媒体不落库）<br/>不存对话内容)]
+  store[(SQLite relay.db<br/>每请求一行：用量 / 延迟 / 错误 / 计费分项 cost<br/>生成产物 output_info（截断文本，媒体不落库）<br/>不存对话内容)]
   web[Web 控制台<br/>概览（含地域地图）/ 上游平台 / 用量统计 / 请求日志 / 账号 / 设置]
 
   c1 -- OpenAI 协议 /v1/chat/completions --> auth
   c2 -- Anthropic 协议 /v1/messages --> auth
   c1 -- "生成类透传 /v1/images · /v1/videos · /v1/audio · /v1/embeddings（绕过翻译/思考管线）" --> auth
   keys -- 转发（流式 / 非流式） --> Up
-  Up -- 真实 usage --> store
+  Up -- 真实 usage + 费用计费 --> store
   store --> web
 ```
 
@@ -51,7 +51,10 @@ app/
 ├── tenants.py    多租户：一账号一份上游配置（config/tenants/u<id>/upstreams.json），5s 热加载
 ├── auth.py       账号体系：邮箱+密码（PBKDF2 哈希）、Cookie 会话、每账号多 Key、
 │                 第二个账号起 magic link 确认（HMAC + 30 分钟时效 + pending 30 分钟自动清理）
-├── storage.py    SQLite（WAL）：requests 表记账 + 聚合查询（平台/模型/天/协议/IP 地域/下游key/账号）
+├── crypto.py     API key 加解密：HMAC-SHA256 验签 + AES-GCM 存储（主密钥 S，全局 MAC 一击命中；
+│                 租户 enc_keys 用 HKDF(S, uid) 派生 K_t；DB/备份泄露 ≠ key 泄露）
+├── pricing.py    计费：价格规则（请求费/输入/缓存命中/输出/秒费）+ 费用计算 + 租户隔离
+├── storage.py    SQLite（WAL）：requests 表记账（含 cost/cost_* 计费分项）+ 聚合查询（平台/模型/天/协议/IP 地域/下游key/账号）
 │                 启动自动「加列」迁移，旧库直接升级；ts 列 ISO 8601 本地时区
 ├── admin.py      管理 API（/api/*）：平台 CRUD + 21 预设 + 统计端点（含 /api/stats/logs/facets 日志筛选选项）+ 账号管理 + 邮件设置
 ├── mailer.py     确认邮件：三级优先级「控制台设置 > RELAY_SMTP_* 环境变量 > 日志模式」
@@ -74,7 +77,8 @@ app/
 main.py ── 鉴权（auth.authenticate）
    │        Bearer → 定位账号 + 记录 dkey_id（日志「下游 Key」列）；
    │        过期/被吊销 key：401 并写一条审计记录（带归属与原因）；
-   │        无 key/无效 key：401 不落账（防刷日志）
+   │        无 key/无效 key：401 不落账（防刷日志）；
+   │        下游 key 余额已扣成负数：403 拦截（余额限额，R154）
    ▼
 tenants.py ── 读该账号的上游配置（upstreams.json，mtime 5s 热加载）
    ▼
@@ -93,15 +97,19 @@ translate.py ── 协议翻译（仅当下游/上游协议不同时；参数�
    ▼
 gateway.py ── 选 key（多 key 轮换 / 逐 key 权重加权，出错 key 按错误分级冷却）
    │        → 平台级出口代理（http/https/socks5/socks5h，独立 client 池）
-   │        → httpx 流式转发（SSE 逐块，客户端断开自动收尾）
+   │        → 转发前把客户端 max_tokens 钳制到平台输出上限（extra.model_max_output_tokens，防上游 400）
+   │        → httpx 流式转发（SSE 逐块，客户端断开自动收尾；思考档请求可选 GBN 窗口重传：
+   │          流截断/空闲超时则整包重发、窗口内取成功一次才转发，extra.gbn / gbn_window / stream_idle_timeout）
    │        → 401/429/5xx 自动换 key 重试
+   │        → 成功且配了价格规则：按「请求费+输入+缓存命中+输出+秒费」算 cost（pricing.compute_cost）
    ▼
 storage.py ── 记账一条 requests 行：
              usage 优先取上游真实值（流式也主动索取，inject_stream_usage），
              拿不到才估算并 estimated=1；
              latency_ms / ttft_ms / cached_tokens / reasoning_tokens /
              上游原始错误文本 / 思考策略 / 所用 key（打码） /
-             下游 key dkey_id（日志页「下游 Key」列） / 生成结果摘要 output_info（截断文本，媒体不落库）
+             下游 key dkey_id（日志页「下游 Key」列） / 生成结果摘要 output_info（截断文本，媒体不落库） /
+             计费分项 cost / cost_req / cost_input / cost_cache / cost_output / cost_second（成功+配规则才有值）
    ▼
 SQLite data/relay.db  →  控制台统计类页面（「概览」KPI+地域地图面板 / 用量统计 / 请求日志）全部读它
 ```
@@ -112,6 +120,7 @@ SQLite data/relay.db  →  控制台统计类页面（「概览」KPI+地域地�
 | --- | --- |
 | **必须单进程**（`workers=1`，compose 已锁死） | 统计库是 SQLite 单写者；key 轮换位置与冷却状态存在进程内存里。多副本各算各的。要横向扩需换 Postgres + Redis，见下方容量表 |
 | **usage 精确优先** | 流式也主动向上游要 usage（OpenAI 兼容 `stream_options.include_usage`、Anthropic `stream` 事件）；拿不到才本地估算并落 `estimated=1`——统计口径透明，控制台 KPI 标注口径 |
+| **下游 key 不明文落库**（crypto.py：HMAC-SHA256 验签 + AES-GCM 存储，主密钥 S） | 请求路径每 key 一次全局 MAC 一击命中（O(1)，无逐 key 加解密）；DB/备份泄露 ≠ key 泄露。S 首启生成 `config/master.key`（0600，随 config 走、不进 data 备份） |
 | **配置 5s 热加载** | upstreams.json 改完不重启；但**新增配置字段**的旧代码会静默忽略（不报错也不生效）——升级代码后重启一次 |
 | **零 CDN 单文件前端** | 控制台是内联 CSS/JS 的单个 index.html：内网/离线部署无外网依赖，无浏览器缓存分片问题 |
 | **双 GeoIP 离线库 + 优雅降级** | 中国段 IP2Region xdb（纯 Python 解析，零依赖，精确到城市+运营商——免费 GeoLite2 对国内家宽常只到国家级）；境外落 GeoLite2 mmdb；两库任一缺失该面板显示配置提示，其余功能不受影响 |
@@ -133,12 +142,14 @@ SQLite data/relay.db  →  控制台统计类页面（「概览」KPI+地域地�
 
 ```
 config/
-  tenants/u<账号id>/upstreams.json   每账号一份上游平台配置（明文 key，gitignore）
-  settings.json                      运行时设置（base_path），可缺省
+  tenants/u<account_id>/upstreams.json   一账号一份上游平台配置（明文 key，gitignore）
+  settings.json                      运行时设置（base_path），可选
+  master.key                         （首启生成）下游 key 加密主密钥 S，0600，随 config 走、不进 data 备份
 data/
   relay.db                           SQLite：users / api_keys / sessions / requests / meta
-  IP2Region.xdb                      （可选）中国段定位，~11 MB
+  IP2Region.xdb                      （可选）中国地域定位，约 11 MB
   GeoLite2-City.mmdb                 （可选）境外定位，MaxMind 免费账号下载
+  GeoCN.mmdb                         （可选）中国高精度定位（IPv6 + IPv4，RELAY_GEOIP_CN_DB 指向；自用、不进 release 包）
 ```
 
 - `users.status`：`active` / `pending` / `disabled`；首个注册账号 = 管理员（豁免确认）

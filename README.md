@@ -40,8 +40,9 @@ LLM Relay 这些事情本地化：
 | 7 | **Web 控制台** | 增删平台、一键拉模型、连通性测试、用量曲线；单文件前端、无 CDN 依赖 |
 | 8 | **部署灵活** | 裸跑 / Nginx / Caddy / Cloudflare Tunnel / 子目录部署 / 网关自跑 HTTPS，真实 IP 还原入库 |
 | 9 | **下游 key 名称 + 过期** | 客户端 key 可设名称与过期时间（默认永久；v1.2.1 起原「备注」列改名「名称」）；日志/用量/概览按名称统计，过期 key 访问即 401（报错带实际过期时间）；吊销/禁用 key 同样 401，过期与禁用事件都会写进请求日志（带下游 key 归属） |
-|10 | **只转发对话不截消息**| 只记录请求状态与失败报错，不截留任何租户信息用以模型训练 |
-|11 | **生成类端点透传** | 图像 / 视频 / 音频 TTS / 转写 / embedding（OpenAI 兼容上游）一次透传：「拉模型」签名可识别时自动回填 `model_kind`；对话端点调生成/embedding 模型 400 带指引、生成端点调普通模型同样 400，防误用 |
+|10 | **按量计费 + key 余额限额** | 每个模型可配「价格规则」（请求费 + 输入 + 缓存命中 + 输出 + 秒费，单位元）；成功调用自动计费并按分项落库；下游 key 可设余额限额（成功扣费、扣成负数即拦截 403）；非文本（视频/TTS）按秒计费；用量统计页有费用 KPI / 每日费用曲线 / 费用构成，均租户隔离 |
+|11 | **只转发对话不截消息**| 只记录请求状态与失败报错，不截留任何租户信息用以模型训练 |
+|12 | **生成类端点透传** | 图像 / 视频 / 音频 TTS / 转写 / embedding（OpenAI 兼容上游）一次透传：「拉模型」签名可识别时自动回填 `model_kind`；对话端点调生成/embedding 模型 400 带指引、生成端点调普通模型同样 400，防误用 |
 
 ## 架构一览
 
@@ -52,7 +53,7 @@ flowchart TB
 
   subgraph Relay[LLM Relay · 单进程]
     direction TB
-    auth[鉴权 · 账号 / API Key<br/>Cookie 会话或 Bearer]
+    auth[鉴权 · 账号 / API Key<br/>Cookie 会话或 Bearer · 下游 key 余额限额（负 403）]
     tenant[租户配置 · 一账号一份上游配置<br/>文件 5 秒热加载]
     route[路由 · 平台/模型 前缀、model_map 别名<br/>X-Upstream-Platform 强制平台 · 生成端点 model_kind 把关]
     think[思考控制 · 按模型开关<br/>关闭字段按平台自动选]
@@ -68,14 +69,14 @@ flowchart TB
     u3[Ollama 本地 / 私有部署]
   end
 
-  store[(SQLite relay.db<br/>每请求一行：用量 / 延迟 / 错误<br/>生成产物 output_info（截断文本，媒体不落库）<br/>不存对话内容)]
+  store[(SQLite relay.db<br/>每请求一行：用量 / 延迟 / 错误 / 计费分项 cost<br/>生成产物 output_info（截断文本，媒体不落库）<br/>不存对话内容)]
   web[Web 控制台<br/>概览（含地域地图）/ 上游平台 / 用量统计 / 请求日志 / 账号 / 设置]
 
   c1 -- OpenAI 协议 /v1/chat/completions --> auth
   c2 -- Anthropic 协议 /v1/messages --> auth
   c1 -- "生成类透传 /v1/images · /v1/videos · /v1/audio · /v1/embeddings（绕过翻译/思考管线）" --> auth
   keys -- 转发（流式 / 非流式） --> Up
-  Up -- 真实 usage --> store
+  Up -- 真实 usage + 费用计费 --> store
   store --> web
 ```
 
@@ -154,6 +155,7 @@ ANTHROPIC_AUTH_TOKEN=«redacted:sk-…»
 | POST | `/v1/messages` | Anthropic 协议对话，流式 / 非流式 |
 | POST | `/v1/messages/count_tokens` | Anthropic 上游代理；OpenAI 上游本地估算 |
 | GET | `/v1/models` | 聚合所有平台的模型；带 `anthropic-version` 头时返回 Anthropic 形状 |
+| GET | `/v1/models/{id}` | 单模型详情（`id` / `created` / `owned_by` / 可选 `context_length`），供客户端模型自省 |
 | GET | `/healthz` | 健康检查 |
 
 鉴权：`Authorization: Bearer *** 或 `x-api-key: ***
@@ -220,7 +222,10 @@ ANTHROPIC_AUTH_TOKEN=«redacted:sk-…»
   `model_kind` 模型类型表 `{模型名: image|video|audio_tts|audio_trans|embedding}`（「拉模型」签名可识别时自动回填，也可手写补）、
   `headers` 额外请求头、`anthropic_version` / `anthropic_beta` Anthropic 版本头、
   `default_max_tokens`（OpenAI→Anthropic 转换时补的必填项）、
-  `inject_stream_usage`（流式时主动向上游要 usage，默认 true）
+  `inject_stream_usage`（流式时主动向上游要 usage，默认 true）、
+  `model_pricing_rule`（模型→价格规则名绑定 `{上游模型: 规则名}`；在「设置 → 价格规则」维护，「编辑平台」弹窗每个模型行的「价格规则」下拉选择后自动写入；未选 = 免费只统计消费，选中成功调用按该规则计费）、
+  `model_max_output_tokens`（输出上限 `{模型名: 正整数}`，可加 `"*": 正整数` 通配 / 别名继承目标模型；转发前把客户端 `max_tokens` 钳制到该上限，防上游 400）、
+  `gbn`（bool，流式 GBN 窗口重传开关，缺省只对思考档请求启用）/ `gbn_window`（重传窗口 1–5，缺省 3）/ `stream_idle_timeout`（流空闲超时秒，缺省 90）
 
 > `config/upstreams.json` 里是明文 key，已在 `.gitignore` 里，别提交。
 
@@ -244,6 +249,11 @@ ANTHROPIC_AUTH_TOKEN=«redacted:sk-…»
 
 「关闭」改的是**发给上游的请求字段本身**：先清掉客户端传来的所有思考字段，
 再按平台显式写入关闭字段——客户端强行开思考也会被覆盖。
+
+**单请求覆盖**：不想改模型级默认、只想这一次调高一档（平台默认关思考但这次想开），
+在请求体加 `relay_reasoning`（取值 `none`/`minimal`/`low`/`medium`/`high`/`max`/`off`，
+即 OpenAI `reasoning_effort` 词汇 + off）——该请求按指定档生效、覆盖模型级策略。
+该键是 relay 专用载体，发上游前会被剥掉（官方 OpenAI 收到未知键直接 400），取值非法则本请求 400。
 实测数据、`thinking_off` 模式全表、各平台关闭能力一览见 [docs/DEEP_DIVE.md](docs/DEEP_DIVE.md#思考控制详解)。
 
 ## 6. 账号与多租户
@@ -322,14 +332,19 @@ ANTHROPIC_AUTH_TOKEN=«redacted:sk-…»
 | `key_hint` / `key_index` | 这次用的是平台里哪个 API Key（打码）及其序号 |
 | `user_id` / `dkey_id` | 所属账号（多租户）/ 发起请求的下游客户端 Key（历史未记录为 NULL） |
 | `output_info` | 生成类请求产物：图像 / 音频为 base64 截断、视频为结果 URL（文本列仅审计，媒体不落库） |
+| `cost` / `cost_req` / `cost_input` / `cost_cache` / `cost_output` / `cost_second` | 计费分项（元）：本次总费用及分项——请求费 / 输入（非缓存）/ 缓存命中 / 输出 / 秒费；成功且配了价格规则的调用才有值（等式恒成立：5 分项合计 = `cost`） |
+| `usage_detail` | 计量留痕 JSON：`{"seconds": N, "src": "request"\|"response"}`（秒费来源） |
+| `cache_write_tokens` | 缓存写入 token（区别于命中 `cached_tokens`） |
 
 完整字段表见 [docs/DEEP_DIVE.md](docs/DEEP_DIVE.md#用量统计字段全表)。
+
+**按量计费与 key 限额**：在「设置 → 价格规则」维护若干条规则（请求费 / 输入每千 / 缓存命中每千 / 输出每千 / 秒费，单位元），到「编辑平台」弹窗每个模型行的「价格规则」下拉选定后，成功调用按 `cost = 请求费 + 输入(非缓存)/1k×入 + 缓存命中/1k×缓 + 输出/1k×出 + 秒数×秒费` 自动计费并分项落库；未选规则的模型免费只统计消费。下游 key 还可在「设置 → 我的 API Key」设**余额限额**（`api_keys.balance`）：`NULL` = 不限额只统计，`>0` = 余额模式，成功调用原子扣费、扣成负数即拦截后续请求（403）。费用在看板上体现为用量统计页的**费用 KPI / 每日费用曲线 / 费用构成堆叠**（`/api/stats/cost`，租户隔离）。
 
 控制台「用量统计」可按 **平台 / 平台+模型 / 模型 / 天 / 下游协议 / 下游 key** 聚合（管理员多一个 **按账号**），可导出 CSV。「下游 key」按客户端 key 的**名称**统计（无名称/已删除/历史未记录分别归为「(无名称)」「(key 已删除)」「(未记录)」）。概览「近期活动」支持按平台 / 模型 / 下游 key 堆叠；请求日志多一列「下游 Key」，**且各列都可多选筛选**——筛选项按「**当前时间范围 + 其他已生效筛选**」罗列：当前结果集里不出现的选项不显示（不会勾了 0 条），收窄某维度时排除该维度自身的筛选、可直接换选别的值。
 概览页另有「**地域访问地图**」：按 `client_ip` 定位请求来源（中国到省、境外到国家、私有段算「局域网/代理出口」），
 颜色深浅 = 该省请求数，省图上叠加**城市热点圆点**（面积 ∝ 该城请求数，取 Top 30；城市名自动转中文），跟随概览的时间范围 chip（今日/7 天/30 天）。
-定位走**双离线库**：中国段优先 IP2Region `IP2Region.xdb`（开源免费、精确到城市+运营商，免费 GeoLite2 对国内家宽/运营商 IP 常常只到国家级），境外与未命中落 MaxMind `GeoLite2-City.mmdb`；
-两者都是**可选配置**：把文件放入 `data/`（或设 `RELAY_GEOIP_DB` / `RELAY_IP2REGION_XDB` 指向）即生效，全不配置时该面板显示配置提示、其余功能不受影响（详见 DEPLOY.md §8）。
+定位走**双离线库 + 可选高精度**：中国段优先 IP2Region `IP2Region.xdb`（开源免费、精确到城市+运营商，免费 GeoLite2 对国内家宽/运营商 IP 常常只到国家级），境外与未命中落 MaxMind `GeoLite2-City.mmdb`；可选再放 `GeoCN.mmdb`（`RELAY_GEOIP_CN_DB` 指向，大陆 IPv6 段高精度到区县——**v6 请求先查它**出省，缺库/未命中才回退 GeoLite2；大陆 v4 已由 IP2Region 到城市，不再多查此库）；
+三者都是**可选配置**：把文件放入 `data/`（或设 `RELAY_GEOIP_DB` / `RELAY_IP2REGION_XDB` / `RELAY_GEOIP_CN_DB` 指向）即生效，全不配置时该面板显示配置提示、其余功能不受影响（详见 DEPLOY.md §8）。
 直接查 SQL 也行：
 
 ```sql
@@ -348,8 +363,10 @@ llm-relay/
 │   ├── registry.py      # 上游注册表：路由、多 key 轮换、模型探测
 │   ├── tenants.py       # 多租户：一账号一份上游配置
 │   ├── auth.py          # 账号体系：邮箱+密码、会话、每账号 API Key
+│   ├── crypto.py        # API key 加解密：HMAC-SHA256 验签 + AES-GCM 存储（主密钥 S，DB/备份泄露 ≠ key 泄露）
 │   ├── storage.py       # SQLite 用量存储 + 聚合查询（自动加列迁移）
 │   ├── admin.py         # 管理 API + 21 家上游预设
+│   ├── pricing.py       # 计费：价格规则（请求费/输入/缓存/输出/秒费）+ 费用计算 + 租户隔离
 │   ├── mailer.py        # 邮箱确认（magic link，SMTP / 日志双模式）
 │   ├── geoip.py         # 双 GeoIP 库定位（IP2Region xdb + GeoLite2 mmdb）
 │   ├── ip2xdb.py        # IP2Region xdb 纯 Python 二进制解析（零依赖）

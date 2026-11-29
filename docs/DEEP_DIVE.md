@@ -114,6 +114,17 @@ ollama（`ollama.com/v1`）实测接受 `reasoning_effort:"none"`，正常返回
 | `user_id` | 属于哪个账号（多租户） |
 | `dkey_id` | 发起请求的下游客户端 key（历史未记录为 NULL） |
 | `output_info` | 生成类请求产物：图像 / 音频为 base64 截断、视频为结果 URL（文本列仅审计，媒体不落库） |
+| `cost` / `cost_req` / `cost_input` / `cost_cache` / `cost_output` / `cost_second` | 计费分项（元）：本次总费用 + 分项（请求费 / 输入非缓存 / 缓存命中 / 输出 / 秒费）；成功且配了价格规则才有值，恒等：5 分项合计 = `cost`；未配规则的调用免费、`cost=0` |
+| `usage_detail` | 计量留痕 JSON `{"seconds": N, "src": "request"\|"response"}`：秒费来源（请求体声明 seconds 或响应侧实测） |
+
+## 计费与限额（v2.1.0+）
+
+- **价格规则**（`pricing.py`）：「设置 → 价格规则」维护若干条（请求费 / 输入每千 / 缓存命中每千 / 输出每千 / 秒费，单位元；`/api/pricing-rules`，旧按模型 `/api/pricing` 保留迁移）。模型行在「编辑平台」弹窗「价格规则」下拉选定后写进 `extra.model_pricing_rule`（`{上游模型: 规则名}`，可加 `"*"` 通配 / 别名继承）。
+- **计费公式**：`cost = 请求费 + 输入(非缓存)/1k×入 + 缓存命中/1k×缓 + 输出/1k×出 + 秒数×秒费`（`pricing.compute_cost`，5 分项分项落 `cost_*` 列；成功才计，失败 0）。非文本（视频 / TTS 等）按秒计费，秒数取 `usage_detail` 来源。
+- **下游 key 余额限额**（`api_keys.balance`，R154）：`NULL` = 不限额只统计、`>0` = 余额模式；成功调用原子扣费，扣成负数即拦截后续请求 403（`main._balance_gate`）。
+- **费用图表**（`/api/stats/cost`，R155）：每日费用曲线 + 分项构成堆叠，租户隔离，展示在用量统计页费用 KPI。
+- **转发侧防护**：`extra.model_max_output_tokens`（`{模型: 正整数}` / `"*"` 通配 / 别名继承）转发前把客户端 `max_tokens` 钳制到平台输出上限，防上游 400（11-28 agnes 事故根治）；`extra.gbn` / `gbn_window`(1–5，缺省 3) / `stream_idle_timeout`(缺省 90s) 对思考档流做 GBN 窗口重传（整包缓冲、成功才转发）。
+- **单请求思考覆盖**：请求体 `relay_reasoning`（`none`/`minimal`/`low`/`medium`/`high`/`max`/`off`）该请求按指定档生效、覆盖模型级默认，发上游前剥掉该键。
 
 ## 管理员的账号维度
 
@@ -146,6 +157,19 @@ ollama（`ollama.com/v1`）实测接受 `reasoning_effort:"none"`，正常返回
 | GET | `/api/stats/logs/facets` | 日志页各维度多选选项：选项按「**当前时间范围 + 其他已生效筛选**」罗列（当前结果集里不出现的选项不显示；收窄某维度时排除该维度自身的筛选、可换选其他值）；接受与 `records` 相同的收窄参数；返回 `options`（`platform` / `model` / `stream` / `types` / `users` / `dkeys`（`{id, label}`）/ `keys` / `ip`）与当前结果集的 `total` / `min_ts` / `max_ts` |
 | GET | `/api/stats/regions?range=today\|7d\|30d` | 客户端 IP 地域分布（概览页「地域访问地图」）：按 IP 读时解析离线双库——中国段优先 IP2Region `IP2Region.xdb`（纯 Python 二进制查询 `app/ip2xdb.py`，精确到城市+运营商），境外与未命中落 GeoLite2（见下），私有段 local；返回 `db`（ok\|missing，双库都缺才 missing）+ 按 count 降序的 `data` + 城市热点 `cities`（含城市名/经纬度/次数，前端画到中国省地图上的橙色热点圆点，面积 ∝ 次数；中国城市坐标内置城市表、未收录落省会坐标）；库路径 `RELAY_IP2REGION_XDB` 默认 `data/IP2Region.xdb`、`RELAY_GEOIP_DB` 默认 `data/GeoLite2-City.mmdb`，见 `app/geoip.py` + `app/ip2xdb.py` |
 | GET | `/api/stats/export.csv?days=30` | 导出 CSV |
+| GET | `/api/stats/cost?days=30` | 每日费用曲线 + 分项构成（请求费/输入/缓存/输出/秒费），租户隔离；用量统计页「费用 KPI」（R155） |
+| GET | `/api/pricing` | 按模型价格（v2.1.0 旧形态，读保留迁移；写走价格规则） |
+| POST | `/api/pricing` | 写按模型价格（旧） |
+| GET | `/api/pricing-rules` | 价格规则列表（请求费/输入每千/缓存命中每千/输出每千/秒费，单位元） |
+| POST | `/api/pricing-rules` | 新增/更新价格规则 |
+| GET | `/api/aggregates` | 聚合模型列表（API key 失效时可按名列出 + 一键解绑） |
+| POST | `/api/aggregates` | 新增/更新聚合模型 |
+| DELETE | `/api/aggregates/{name}` | 删除聚合模型 |
+| GET | `/api/keys` | 我的 API Key 列表（打码）；每行带 `balance`（`None`=不限额）+ `balance_exhausted`（扣成负数=访问已限制） |
+| POST | `/api/keys` | 建 Key，body `{label?, expires_at?, models?, balance?}`（`balance`>0=余额限额模式） |
+| POST | `/api/keys/{key_id}/reveal` | 取回明文 Key（仅会话持有者，需密码；写 `key_reveal_log` 审计） |
+| PATCH | `/api/keys/{key_id}` | 改名/过期/模型绑定/余额限额（`balance` 传 `""`/null/0=不限额，>0=余额模式） |
+| DELETE | `/api/keys/{key_id}` | 吊销 Key |
 | GET | `/api/settings` | 目录、版本、我的 Key 列表 |
 
 鉴权头写法：`Authorization: Bearer *** → 以该 Key 所属账号身份操作。
