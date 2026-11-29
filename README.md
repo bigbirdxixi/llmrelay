@@ -9,7 +9,7 @@
 > 基于 FastAPI + httpx + SQLite，无重型依赖，单进程即可跑。
 
 <p align="center">
-  <img src="docs/screenshots/overview.png" width="520" alt="概览：今日 KPI + 活跃日历 + 近期活动堆叠图 + 地域访问地图">
+  <img src="docs/screenshots/overview.png" width="520" alt="概览：今日 KPI + 费用等式 + 星期×时段热力图 + 地域访问地图（多城市热点 + 境外 Top5）">
   <img src="docs/screenshots/stats.png" width="520" alt="用量统计：区间 KPI + 聚合明细 + 曲线 + 热力图 + 错误摘要">
   <img src="docs/screenshots/logs.png" width="520" alt="请求日志：全量筛选 + 状态徽章 + 下游 Key + 来源 IP">
   <img src="docs/screenshots/platforms.png" width="520" alt="上游平台：4 平台管理 + 全量模型 + 预设模板">
