@@ -229,7 +229,7 @@ ANTHROPIC_AUTH_TOKEN=«redacted:sk-…»
   `model_max_output_tokens`（输出上限 `{模型名: 正整数}`，可加 `"*": 正整数` 通配 / 别名继承目标模型；转发前把客户端 `max_tokens` 钳制到该上限，防上游 400）、
   `gbn`（bool，流式 GBN 窗口重传开关，缺省只对思考档请求启用）/ `gbn_window`（重传窗口 1–5，缺省 3）/ `stream_idle_timeout`（流空闲超时秒，缺省 90）
 
-> `config/upstreams.json` 里是明文 key，已在 `.gitignore` 里，别提交。
+> `config/upstreams.json` 里是 key，已在 `.gitignore` 里，别提交。
 
 ## 5. 思考 / 推理控制（按模型关掉思考）
 
