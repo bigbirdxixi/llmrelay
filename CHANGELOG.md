@@ -2,6 +2,8 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/)，版本号用 SemVer。
 
+## [2.1.4] - 2026-11-29
+
 ## [2.1.3] - 2026-11-28
 
 ### 修复：视频任务状态查询落请求日志（R189，生产反馈）
