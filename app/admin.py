@@ -1082,10 +1082,14 @@ async def models(request: Request, _: None = Depends(auth)):
 # ---------------------------------------------------------------- 统计
 @router.get("/stats/summary")
 async def stats_summary(request: Request, days: int = 30, group_by: str = "platform",
-                        _: None = Depends(auth)):
+                       date_from: str | None = Query(None, alias="from"),
+                       date_to: str | None = Query(None, alias="to"),
+                       _: None = Depends(auth)):
+    """区间聚合。R195：from/to = 日级日历区间（YYYY-MM-DD，两端含，优先于 days；
+    边界体例同日志 /stats/records 的 from/to）。"""
     store = request.app.state.store
     uid = _data_user(request)
-    rows = store.summary(group_by, days, uid)
+    rows = store.summary(group_by, days, uid, date_from, date_to)
     if group_by == "account":
         emap = _email_map(store)
         for row in rows:
@@ -1097,9 +1101,11 @@ async def stats_summary(request: Request, days: int = 30, group_by: str = "platf
 
 @router.get("/stats/series")
 async def stats_series(request: Request, days: int = 30, group_by: str = "platform",
-                       _: None = Depends(auth)):
+                      date_from: str | None = Query(None, alias="from"),
+                      date_to: str | None = Query(None, alias="to"),
+                      _: None = Depends(auth)):
     store = request.app.state.store
-    data = store.series(days, group_by, _data_user(request))
+    data = store.series(days, group_by, _data_user(request), date_from, date_to)
     if group_by == "account":
         emap = _email_map(store)
         reserved = {"day", "total", "requests"}
@@ -1114,12 +1120,14 @@ async def stats_series(request: Request, days: int = 30, group_by: str = "platfo
 
 @router.get("/stats/cost")
 async def stats_cost(request: Request, days: int = 30, group_by: str = "model",
-                     _: None = Depends(auth)):
+                    date_from: str | None = Query(None, alias="from"),
+                    date_to: str | None = Query(None, alias="to"),
+                    _: None = Depends(auth)):
     """费用曲线数据（v2.1.0 R155）：按天 × 分组（model/下游key/平台/账号/合计），
     值 = SUM(cost)（元）+ 请求费/输入/缓存命中/输出 4 分项。
     未配置价格或无成功计费 = 全 0（前端可据此显示「尚未产生费用」）。"""
     store = request.app.state.store
-    data = store.cost_series(days, group_by, _data_user(request))
+    data = store.cost_series(days, group_by, _data_user(request), date_from, date_to)
     if group_by == "account":
         emap = _email_map(store)
         reserved = {"day", "cost", "cost_req", "cost_input", "cost_cache",
@@ -1220,21 +1228,27 @@ async def stats_year(request: Request, year: int,
 
 @router.get("/stats/period")
 async def stats_period(request: Request, days: int = 30, today: bool = False,
+                       date_from: str | None = Query(None, alias="from"),
+                       date_to: str | None = Query(None, alias="to"),
                        _: None = Depends(auth)):
     """区间 KPI（请求/tokens/P95/缓存命中/成功率/流式占比/费用分项）。
 
     v2.1.0 R172：today=1 → 日历日口径（今日 00:00 起，概览页「当天费用」等式用）；
     默认滚动 N×24h（用量统计页「区间费用」原口径）。
+    R195：from/to 自定义日历区间（优先于 days；today 口径不变）。
     """
     store = request.app.state.store
-    return store.period(days, _data_user(request), today)
+    return store.period(days, _data_user(request), today, date_from, date_to)
 
 
 @router.get("/stats/latency")
-async def stats_latency(request: Request, days: int = 30, _: None = Depends(auth)):
-    """每日耗时曲线：avg / p95 / TTFT（仅成功请求）。"""
+async def stats_latency(request: Request, days: int = 30,
+                       date_from: str | None = Query(None, alias="from"),
+                       date_to: str | None = Query(None, alias="to"),
+                       _: None = Depends(auth)):
+    """每日耗时曲线：avg / p95 / TTFT（仅成功请求）。R195：from/to 日历区间。"""
     store = request.app.state.store
-    return store.latency_series(days, _data_user(request))
+    return store.latency_series(days, _data_user(request), date_from, date_to)
 
 
 @router.get("/stats/heatmap")
@@ -1250,18 +1264,24 @@ async def stats_heatmap(request: Request, days: int = 30, today: bool = False,
 
 
 @router.get("/stats/mix")
-async def stats_mix(request: Request, days: int = 30, _: None = Depends(auth)):
-    """区间结构：协议/流式/状态/思考策略/错误 HTTP 码分布。"""
+async def stats_mix(request: Request, days: int = 30,
+                   date_from: str | None = Query(None, alias="from"),
+                   date_to: str | None = Query(None, alias="to"),
+                   _: None = Depends(auth)):
+    """区间结构：协议/流式/状态/思考策略/错误 HTTP 码分布。R195：from/to。"""
     store = request.app.state.store
-    return store.mix(days, _data_user(request))
+    return store.mix(days, _data_user(request), date_from, date_to)
 
 
 @router.get("/stats/errors")
 async def stats_errors(request: Request, days: int = 30, limit: int = 8,
-                       _: None = Depends(auth)):
-    """区间 Top 错误原因（按次数）。"""
+                      date_from: str | None = Query(None, alias="from"),
+                      date_to: str | None = Query(None, alias="to"),
+                      _: None = Depends(auth)):
+    """区间 Top 错误原因（按次数）。R195：from/to。"""
     store = request.app.state.store
-    return {"data": store.top_errors(days, limit, _data_user(request))}
+    return {"data": store.top_errors(days, limit, _data_user(request),
+                                     date_from, date_to)}
 
 
 def _csv_list(v: str | None, cast=None) -> list | None:
@@ -1363,11 +1383,17 @@ async def stats_logs_facets(request: Request, platform: str | None = None,
 
 
 @router.get("/stats/export.csv")
-async def stats_export(request: Request, days: int = 30, _: None = Depends(auth)):
+async def stats_export(request: Request, days: int = 30,
+                       date_from: str | None = Query(None, alias="from"),
+                       date_to: str | None = Query(None, alias="to"),
+                       _: None = Depends(auth)):
     store = request.app.state.store
-    csv_text = store.export_csv(days, _data_user(request))
+    csv_text = store.export_csv(days, _data_user(request), date_from, date_to)
+    name = (f"relay-usage-{date_from or 'start'}_to_{date_to or 'now'}.csv"
+            if (date_from or date_to)
+            else f"relay-usage-{days}d.csv")   # R195：自定义区间导出文件名带区间
     return PlainTextResponse(csv_text, media_type="text/csv; charset=utf-8", headers={
-        "content-disposition": f'attachment; filename="relay-usage-{days}d.csv"',
+        "content-disposition": f'attachment; filename="{name}"',
     })
 
 

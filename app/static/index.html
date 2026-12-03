@@ -2080,6 +2080,48 @@ function usageGroups(){
   return g;
 }
 
+/* R195：用量页日历区间（日级 from/to，两端含）——与快捷「近 N 天」互斥（同日志页
+   quickRange/from-to 体例）：一旦选定自定义区间，全页区间数据（KPI/费用/曲线/聚合明细/
+   导出）都跟随它；点「近 N 天」或「清除区间」回到滚动窗口 */
+function usagePeriodQS(){
+  if (S.uFrom || S.uTo){
+    let s = "";
+    if (S.uFrom) s += "from=" + S.uFrom;
+    if (S.uTo) s += (s ? "&" : "") + "to=" + S.uTo;
+    return s;
+  }
+  return "days=" + (S.usageDays || 30);
+}
+function usageRangeLabel(){
+  if (S.uFrom || S.uTo) return `自定义区间 ${S.uFrom || "起"} ~ ${S.uTo || "现在"}`;
+  return `近 ${S.usageDays || 30} 天`;
+}
+function uDatePick(which, v){
+  let F = which === "from" ? v : (S.uFrom || "");
+  let T = which === "to" ? v : (S.uTo || "");
+  S.uDateWarn = "";
+  if (F && T){
+    const ms = Date.parse(T) - Date.parse(F);
+    if (ms < 0) S.uDateWarn = "开始日期晚于结束日期：当前区间无数据，请调整日期";
+    else if (ms > 365 * 86400000){
+      T = new Date(Date.parse(F) + 365 * 86400000).toISOString().slice(0, 10);
+      S.uDateWarn = "区间超过 365 天，已自动钳到 " + T;
+    }
+  }
+  S.uFrom = F; S.uTo = T;
+  renderUsage();
+}
+function uDateClear(){
+  S.uFrom = S.uTo = ""; S.uDateWarn = "";
+  renderUsage();
+}
+function uDaysToDefault(){
+  // 点「近 N 天」→ 清自定义日历区间（uFrom/uTo/uDateWarn），回滚动窗口（R195）
+  S.uFrom = S.uTo = ""; S.uDateWarn = "";
+  S.usageDays = document.getElementById("uDays")?.value || S.usageDays;
+  renderUsage();
+}
+
 async function renderUsage(){
   const box = $("#tab-usage");
   const days = S.usageDays || 30, group = S.usageGroup || "platform";
@@ -2091,17 +2133,23 @@ async function renderUsage(){
   // v1.2.3：「星期 × 时段」挪去概览页，这里放「活跃情况」（年份选择与概览共享 S.ovYear）
   const curYear = String(new Date().getFullYear());
   const yrU = S.ovYear || curYear;
+  const pqs = usagePeriodQS();   // R195：days= 或 from=&to=（自定义日历区间优先）
+  // R195：uDays 的 title 提示——完整属性串在此拼好（模板里直接插值，
+  // 避免内联 JS 字符串漏闭合引号被 HTML 解析器吞掉相邻 onchange）
+  const uDaysTitle = (S.uFrom || S.uTo)
+    ? 'title="自定义区间生效中：点「近 N 天」回到滚动窗口（清空日历）"'
+    : "";
   const [sum, series, period, latency, act, mix, errors, byModel, seriesPlat, cost] = await Promise.all([
-    api(`/api/stats/summary?days=${days}&group_by=${group}`),
-    api(`/api/stats/series?days=${days}&group_by=${seriesGroup}`),
-    api(`/api/stats/period?days=${days}`),
-    api(`/api/stats/latency?days=${days}`),
+    api(`/api/stats/summary?${pqs}&group_by=${group}`),
+    api(`/api/stats/series?${pqs}&group_by=${seriesGroup}`),
+    api(`/api/stats/period?${pqs}`),
+    api(`/api/stats/latency?${pqs}`),
     api(`/api/stats/year?year=${yrU}`),
-    api(`/api/stats/mix?days=${days}`),
-    api(`/api/stats/errors?days=${days}&limit=8`),
-    api(`/api/stats/summary?days=${days}&group_by=model_only`),
-    api(`/api/stats/series?days=${days}&group_by=platform`),
-    api(`/api/stats/cost?days=${days}&group_by=${costGroup}`),
+    api(`/api/stats/mix?${pqs}`),
+    api(`/api/stats/errors?${pqs}&limit=8`),
+    api(`/api/stats/summary?${pqs}&group_by=model_only`),
+    api(`/api/stats/series?${pqs}&group_by=platform`),
+    api(`/api/stats/cost?${pqs}&group_by=${costGroup}`),
   ]);
   S.ds = S.ds || {};
   S.ds.usage = series;
@@ -2138,12 +2186,23 @@ async function renderUsage(){
   }).join("");
   box.innerHTML = `
     <div class="panel">
-      <h2>用量统计 <small>近 ${days} 天 · 多维分析</small>
+      <h2>用量统计 <small>${usageRangeLabel()} · 多维分析${S.uDateWarn ? ` · ${S.uDateWarn}` : ""}</small>
         <span style="flex:1"></span>
-        <select id="uDays" style="width:120px" onchange="S.usageDays=this.value;renderUsage()">
+        <select id="uDays" style="width:120px${(S.uFrom || S.uTo) ? ";opacity:.45" : ""}"
+          ${uDaysTitle}
+          onchange="uDaysToDefault()">
           ${[1,7,30,90,365].map(d => `<option value="${d}" ${Number(days)===d?"selected":""}>最近 ${d} 天</option>`).join("")}
         </select>
-        <a class="btn sm" href="${BASE}/api/stats/export.csv?days=${days}" onclick="return downloadCsv(event)">导出 CSV</a>
+        <!-- R195：日历区间（日级，两端含；同日志页开始/结束体例，精确到日） -->
+        <span class="dim" style="font-size:12px">开始</span>
+        <input type="date" id="uFrom" value="${S.uFrom || ""}" onchange="uDatePick('from', this.value)"
+          style="font-size:11.5px;width:132px;padding:2px 4px">
+        <span class="dim" style="font-size:12px">~</span>
+        <input type="date" id="uTo" value="${S.uTo || ""}" onchange="uDatePick('to', this.value)"
+          style="font-size:11.5px;width:132px;padding:2px 4px">
+        <span class="dim" style="font-size:12px">结束</span>
+        ${(S.uFrom || S.uTo) ? '<button class="btn sm" onclick="uDateClear()">清除区间</button>' : ""}
+        <a class="btn sm" href="${BASE}/api/stats/export.csv?${pqs}" onclick="return downloadCsv(event)">导出 CSV</a>
       </h2>
       <div class="grid kpis">
         <div class="kpi"><div class="k">区间请求</div><div class="v">${nf(p.requests)}</div>
@@ -2248,7 +2307,7 @@ async function renderUsage(){
         ${mixPanelHtml(mix)}
       </div>
       <div class="panel">
-        <h2>错误摘要 <small>近 ${days} 天 Top 8</small></h2>
+        <h2>错误摘要 <small>${usageRangeLabel()} Top 8</small></h2>
         ${errorsHtml(errors.data || [])}
       </div>
     </div>`;
@@ -2256,11 +2315,14 @@ async function renderUsage(){
 
 async function downloadCsv(ev){
   ev.preventDefault();
-  const days = S.usageDays || 30;
+  const pqs = usagePeriodQS();   // R195：自定义日历区间跟随（否则 近 N 天）
+  const fname = (S.uFrom || S.uTo)
+    ? `relay-usage-${S.uFrom || "start"}_to_${S.uTo || "now"}.csv`
+    : `relay-usage-${S.usageDays || 30}d.csv`;
   try{
-    const txt = await api("/api/stats/export.csv?days=" + days);
+    const txt = await api("/api/stats/export.csv?" + pqs);
     const blob = new Blob(["\ufeff" + txt], { type:"text/csv;charset=utf-8" });
-    const a = el("a", { href: URL.createObjectURL(blob), download: `relay-usage-${days}d.csv` });
+    const a = el("a", { href: URL.createObjectURL(blob), download: fname });
     document.body.appendChild(a); a.click(); a.remove();
   }catch(e){ toast("导出失败：" + e.message, "err"); }
 }

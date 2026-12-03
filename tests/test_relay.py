@@ -5854,3 +5854,70 @@ def test_r194_cost_series_model_only_group(client, hdr, upstream_port):
     assert "fake/fake-gpt" in m["keys"], m["keys"]          # model 组 = 平台/模型 拼接
     assert "fake-gpt" in m_only["keys"], m_only["keys"]      # model_only 组 = 裸模型名
     assert m_only["group_by"] == "model_only" and len(m_only["rows"]) == len(m["rows"])
+
+
+def test_r195_usage_calendar_range(client, hdr, upstream_port):
+    """R195：用量统计页日历区间筛选——/api/stats/{summary,series,cost,period,
+    latency,mix,errors,export.csv} 接受日级 from/to（YYYY-MM-DD，两端含，优先于 days；
+    边界体例同日志 _ts_boundary：from 当天 00:00:00 起、to 当天 23:59:59 止）；
+    series/cost/latency 桶序锚点从 now 改锚 from 日；导出文件名带区间。"""
+    from datetime import datetime, timedelta
+    store = client.app.state.store
+    now = datetime.now()
+    d2 = (now - timedelta(days=2)).strftime("%Y-%m-%d")
+    d1 = (now - timedelta(days=1)).strftime("%Y-%m-%d")
+    today = now.strftime("%Y-%m-%d")
+    # 时区 offset 后缀（"+08:00"）——与存储的 ts 体例（ISO+offset）一致；
+    # 勿用 f"{tzinfo}"（Windows 上 str(tzinfo)=本地化时区名「中国标准时间」，
+    # 破坏字符串边界比较，23:59:59 行会假丢）
+    tzs = now.astimezone().isoformat()[-6:]
+    # 独立账号（tenant 视角隔离共享库数据；共享库持久，email 可能已存在 → 400 也放行）
+    EMAIL = "r195@cal.local"
+    client.post("/api/users", headers=hdr, json={"email": EMAIL, "password": "r195-password"})
+    u = next(x for x in store.list_users() if x["email"] == EMAIL)
+    uid = u["id"]
+    # 4 行：d2 当天 00:00:00（起边界）+ d2 23:59:59（止边界）+ d1 + 今天
+    store.record(user_id=uid, platform="cal", model="cal-a", status="ok",
+                 ts=f"{d2}T00:00:00{tzs}", prompt_tokens=10, completion_tokens=5)
+    store.record(user_id=uid, platform="cal", model="cal-a", status="ok",
+                 ts=f"{d2}T23:59:59{tzs}", prompt_tokens=10, completion_tokens=5)
+    store.record(user_id=uid, platform="cal", model="cal-b", status="ok",
+                 ts=f"{d1}T09:00:00{tzs}", prompt_tokens=1, completion_tokens=1)
+    store.record(user_id=uid, platform="cal", model="cal-b", status="ok",
+                 ts=now.astimezone().isoformat(timespec="seconds"),
+                 prompt_tokens=3, completion_tokens=1)   # 今天 4 tokens > d1 的 2（消平局，day 组序可断言）
+
+    def q(path, **params):
+        params["tenant"] = uid
+        r = client.get(path, params=params, headers=hdr)
+        assert r.status_code == 200, (path, r.status_code, r.text)
+        return r
+
+    # 1) 缺省（days=30）：4 行全在 30 天窗口内
+    p_all = q("/api/stats/period").json()
+    assert p_all["requests"] == 4, p_all
+    # 2) from=d2&to=d2 两端含：00:00:00 与 23:59:59 两行都计入（边界体例直证）
+    assert q("/api/stats/period", **{"from": d2, "to": d2}).json()["requests"] == 2
+    # 3) 只有 from：无上界 → d1 + 今天
+    assert q("/api/stats/period", **{"from": d1}).json()["requests"] == 2
+    # 4) 只有 to：下界回落 days=30 → 4 行
+    assert q("/api/stats/period", **{"to": today}).json()["requests"] == 4
+    # 5) 起止倒挂：SQL 空集
+    assert q("/api/stats/period", **{"from": today, "to": d2}).json()["requests"] == 0
+    # 6) series/cost/latency 桶序锚 from 日（非 now）
+    assert q("/api/stats/series", **{"from": d2, "to": d2}).json()["days"] == [d2]
+    assert q("/api/stats/cost", **{"from": d1, "to": today}).json()["days"] == [d1, today]
+    assert q("/api/stats/latency", **{"from": d2, "to": today}).json()["days"] == [d2, d1, today]
+    # 7) summary 聚合只含区间内行
+    s = q("/api/stats/summary", group_by="platform", **{"from": d2, "to": d2}).json()
+    assert s["data"][0]["requests"] == 2 and s["data"][0]["k"] == "cal"
+    sd = q("/api/stats/summary", group_by="day", **{"from": d1, "to": today}).json()
+    # day 组按 total_tokens DESC：今天 4 > d1 2 → 序 [today, d1]
+    assert [r["k"] for r in sd["data"]] == [today, d1]
+    # 8) mix / errors 可带区间（200 且结构不变）
+    assert "by_in_format" in q("/api/stats/mix", **{"from": d2, "to": d2}).json()
+    assert isinstance(q("/api/stats/errors", **{"from": d2, "to": d2}).json()["data"], list)
+    # 9) 导出 CSV：自定义区间文件名带区间；缺省保持 N 天体例
+    assert "relay-usage-" in q("/api/stats/export.csv", **{"from": d2, "to": d2}).headers[
+        "content-disposition"]
+    assert "relay-usage-30d.csv" in q("/api/stats/export.csv").headers["content-disposition"]

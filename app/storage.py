@@ -9,7 +9,7 @@ import io
 import json
 import sqlite3
 import threading
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 COLUMNS: dict[str, str] = {
@@ -214,6 +214,30 @@ class Store:
     def _since(days: int) -> str:
         days = max(1, min(int(days or 1), 3650))
         return (datetime.now() - timedelta(days=days)).isoformat(timespec="seconds")
+
+    @staticmethod
+    def _range_bounds(days: int, date_from: str | None, date_to: str | None) -> tuple[str, str | None]:
+        """R195：用量页日历区间（日级 from/to，边界体例复用日志 _ts_boundary：
+        纯日期起边界=当天 00:00:00、终边界=当天 23:59:59，两端含）。
+        from 优先于 days 作下界；to 只加闭上界。返回 (下界, 上界或 None)。"""
+        lo = Store._ts_boundary(date_from, end=False) if date_from else Store._since(days)
+        hi = Store._ts_boundary(date_to, end=True) if date_to else None
+        return lo, hi
+
+    @staticmethod
+    def _bucket_days(days: int, date_from: str | None, date_to: str | None) -> tuple[date, int]:
+        """R195：series/cost/latency 桶日序锚点：自定义日历区间 → 起点=from 日、
+        止点=to 日（缺省=今天），跨度钳 365 天（与前端 uDays 上限对齐）；
+        无 from 保持原 now 锚定近 N 天。"""
+        n = max(1, int(days or 1))
+        if date_from:
+            start = datetime.fromisoformat(str(date_from)[:10]).date()
+            end = (datetime.fromisoformat(str(date_to)[:10]).date() if date_to
+                   else datetime.now().date())
+            n = min(max((end - start).days + 1, 1), 365)
+        else:
+            start = (datetime.now() - timedelta(days=n - 1)).date()
+        return start, n
 
     @staticmethod
     def _user_cond(user_id, prefix: str = "", sep: str = "AND") -> tuple[str, tuple]:
@@ -476,12 +500,14 @@ class Store:
         return [{"ip": r["ip"], "n": r["n"]} for r in rows]
 
     def summary(self, group_by: str = "platform", days: int = 30,
-                user_id: int | list | None = None) -> list[dict]:
-        since = self._since(days)
+                user_id: int | list | None = None,
+                date_from: str | None = None, date_to: str | None = None) -> list[dict]:
+        lo, hi = self._range_bounds(days, date_from, date_to)   # R195：日历区间
         if group_by == "dkey":
             # 按下游客户端 key（用 api_keys.label 名称；历史无 dkey_id 的归「未记录」）
             dkey_expr = _DKEY_LABEL_EXPR.format(p="r")
             ucond, uargs = self._user_cond(user_id, "r.", "AND")
+            hi_cond = " AND r.ts <= ?" if hi else ""
             q = f"""
                 SELECT COALESCE({dkey_expr}, '') AS k,
                        COUNT(*) AS requests,
@@ -492,10 +518,10 @@ class Store:
                        COALESCE(SUM(CASE WHEN r.status!='ok' THEN 1 ELSE 0 END),0) AS errors,
                        COALESCE(ROUND(AVG(r.latency_ms)),0) AS avg_latency_ms
                 FROM requests r LEFT JOIN api_keys ak ON ak.id = r.dkey_id
-                WHERE r.ts >= ?{ucond}
+                WHERE r.ts >= ?{hi_cond}{ucond}
                 GROUP BY 1 ORDER BY total_tokens DESC
             """
-            params = (since,) + uargs
+            params = (lo,) + ((hi,) if hi else ()) + uargs
             with self._lock:
                 return [dict(r) for r in self._conn.execute(q, params)]
         group = {
@@ -508,6 +534,7 @@ class Store:
             "account": "COALESCE(CAST(user_id AS TEXT), '(历史)') AS k",
         }.get(group_by, "platform AS k")
         ucond, uargs = self._user_cond(user_id)
+        hi_cond = " AND ts <= ?" if hi else ""
         q = f"""
             SELECT {group},
                    COUNT(*) AS requests,
@@ -517,10 +544,10 @@ class Store:
                    COALESCE(SUM(cached_tokens),0) AS cached_tokens,
                    COALESCE(SUM(CASE WHEN status!='ok' THEN 1 ELSE 0 END),0) AS errors,
                    COALESCE(ROUND(AVG(latency_ms)),0) AS avg_latency_ms
-            FROM requests WHERE ts >= ?{ucond}
+            FROM requests WHERE ts >= ?{hi_cond}{ucond}
             GROUP BY 1 ORDER BY total_tokens DESC
         """
-        params = (since,) + uargs
+        params = (lo,) + ((hi,) if hi else ()) + uargs
         with self._lock:
             return [dict(r) for r in self._conn.execute(q, params)]
 
@@ -535,19 +562,22 @@ class Store:
     }
 
     def series(self, days: int = 30, group_by: str = "platform",
-               user_id: int | list | None = None) -> dict:
+               user_id: int | list | None = None,
+               date_from: str | None = None, date_to: str | None = None) -> dict:
         """按天 × 分组的时间序列。
 
         返回 {"days": [...], "keys": [...], "rows": [{day, total, requests, <key>: tokens}]}。
         `platforms` 是 `keys` 的别名，老前端代码继续可用。
+        R195：from/to 日历区间（日级，两端含）优先于 days；桶序锚点跟随 from 日。
         """
-        since = self._since(days)
+        lo, hi = self._range_bounds(days, date_from, date_to)
         dkey = group_by == "dkey"
         expr = self.SERIES_GROUPS.get(group_by, self.SERIES_GROUPS["platform"])
         if dkey:
             from_clause = "FROM requests r LEFT JOIN api_keys ak ON ak.id = r.dkey_id"
             where, uargs = self._user_cond(user_id, "r.", "AND")
-            args = (since,) + uargs
+            hi_cond = " AND r.ts <= ?" if hi else ""
+            args = (lo,) + ((hi,) if hi else ()) + uargs
             with self._lock:
                 rows = [dict(r) for r in self._conn.execute(
                     f"SELECT substr(r.ts,1,10) AS day, {expr} AS k,"
@@ -555,11 +585,12 @@ class Store:
                     " COALESCE(SUM(r.prompt_tokens),0) AS prompt_tokens,"
                     " COALESCE(SUM(r.completion_tokens),0) AS completion_tokens,"
                     " COUNT(*) AS requests"
-                    f" {from_clause} WHERE r.ts >= ?{where} GROUP BY day, k ORDER BY day",
+                    f" {from_clause} WHERE r.ts >= ?{hi_cond}{where} GROUP BY day, k ORDER BY day",
                     args)]
         else:
             where, uargs = self._user_cond(user_id)
-            args = (since,) + uargs
+            hi_cond = " AND ts <= ?" if hi else ""
+            args = (lo,) + ((hi,) if hi else ()) + uargs
             with self._lock:
                 rows = [dict(r) for r in self._conn.execute(
                     f"SELECT substr(ts,1,10) AS day, {expr} AS k,"
@@ -567,10 +598,10 @@ class Store:
                     " COALESCE(SUM(prompt_tokens),0) AS prompt_tokens,"
                     " COALESCE(SUM(completion_tokens),0) AS completion_tokens,"
                     " COUNT(*) AS requests"
-                    f" FROM requests WHERE ts >= ?{where} GROUP BY day, k ORDER BY day",
+                    f" FROM requests WHERE ts >= ?{hi_cond}{where} GROUP BY day, k ORDER BY day",
                     args)]
-        start = (datetime.now() - timedelta(days=max(1, int(days)) - 1)).date()
-        day_list = [(start + timedelta(days=i)).isoformat() for i in range(max(1, int(days)))]
+        start, n = self._bucket_days(days, date_from, date_to)
+        day_list = [(start + timedelta(days=i)).isoformat() for i in range(n)]
         keys = sorted({r["k"] or "" for r in rows})
         index = {(r["day"], r["k"] or ""): r for r in rows}
         out_rows = []
@@ -586,14 +617,15 @@ class Store:
                 "platforms": keys, "rows": out_rows}
 
     def cost_series(self, days: int = 30, group_by: str = "model",
-                   user_id: int | list | None = None) -> dict:
+                   user_id: int | list | None = None,
+                   date_from: str | None = None, date_to: str | None = None) -> dict:
         """费用时间序列（v2.1.0 R155）：按天 × 分组，值 = SUM(cost)（元）+ 4 个费用分项
         （请求费/输入/缓存命中/输出，供「费用构成」堆叠展示）。结构同 series()
         （rows 每行：day + 每 key 的 cost + cost/分项合计 + requests），group_by 复用
         SERIES_GROUPS（platform/model/key/dkey/account/total），v2.1.4 R194 起另支持
         model_only（裸模型名，与 summary 的「按模型」同口径——前端「每日费用」维度
         跟随用量页「聚合明细」下拉，该维度无对应 SERIES 组）。无计费（未配价格）= 全 0。"""
-        since = self._since(days)
+        lo, hi = self._range_bounds(days, date_from, date_to)   # R195：日历区间
         dkey = group_by == "dkey"
         expr = self.SERIES_GROUPS.get(group_by, self.SERIES_GROUPS["platform"])
         if group_by == "model_only":      # v2.1.4 R194：裸模型名（「聚合明细 按模型」口径）
@@ -606,7 +638,8 @@ class Store:
             from_clause = "FROM requests"
             where, uargs = self._user_cond(user_id)
             tscol = "ts"
-        args = (since,) + uargs
+        hi_cond = f" AND {tscol} <= ?" if hi else ""
+        args = (lo,) + ((hi,) if hi else ()) + uargs
         with self._lock:
             rows = [dict(r) for r in self._conn.execute(
                 f"SELECT substr({tscol},1,10) AS day, {expr} AS k,"
@@ -617,10 +650,10 @@ class Store:
                 " COALESCE(SUM(cost_output),0) AS cost_output,"
                 " COALESCE(SUM(cost_second),0) AS cost_second,"
                 " COUNT(*) AS requests"
-                f" {from_clause} WHERE {tscol} >= ?{where} GROUP BY day, k ORDER BY day",
+                f" {from_clause} WHERE {tscol} >= ?{hi_cond}{where} GROUP BY day, k ORDER BY day",
                 args)]
-        start = (datetime.now() - timedelta(days=max(1, int(days)) - 1)).date()
-        day_list = [(start + timedelta(days=i)).isoformat() for i in range(max(1, int(days)))]
+        start, n = self._bucket_days(days, date_from, date_to)
+        day_list = [(start + timedelta(days=i)).isoformat() for i in range(n)]
         keys = sorted({r["k"] or "" for r in rows})
         index = {(r["day"], r["k"] or ""): r for r in rows}
         out_rows = []
@@ -651,19 +684,23 @@ class Store:
         idx = min(len(vs) - 1, int(0.95 * len(vs)))
         return int(round(vs[idx]))
 
-    def period(self, days: int = 30, user_id: int | list | None = None, today: bool = False) -> dict:
+    def period(self, days: int = 30, user_id: int | list | None = None, today: bool = False,
+               date_from: str | None = None, date_to: str | None = None) -> dict:
         """区间 KPI：请求/tokens/平均&P95 耗时/TTFT/缓存命中/错误/流式/推理 + 费用（v2.1.0）。
 
         v2.1.0 R172：today=True → 日历日口径（今日 00:00 起，与概览页「今日请求/今日 tokens」
         同口径，概览页「当天费用」等式用）；默认滚动 N×24h（用量统计页「区间费用」原口径）。
+        R195：from/to 自定义日历区间（日级两端含）优先于 days（today 口径不变）。
         """
         if today:
             since = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).isoformat(timespec="seconds")
+            hi: str | None = None
         else:
-            since = self._since(days)
+            since, hi = self._range_bounds(days, date_from, date_to)
         where, args = self._user_clause(user_id)
-        cond = (f"{where} AND ts >= ?" if where else " WHERE ts >= ?")
-        params = args + (since,)
+        hicmp = " AND ts <= ?" if hi else ""
+        cond = (f"{where} AND ts >= ?{hicmp}" if where else f" WHERE ts >= ?{hicmp}")
+        params = args + (since,) + ((hi,) if hi else ())
         with self._lock:
             t = self._conn.execute(
                 "SELECT COUNT(*) AS r, COALESCE(SUM(total_tokens),0) AS tk,"
@@ -679,8 +716,8 @@ class Store:
                 " COALESCE(SUM(cost_second),0) AS csec2"
                 f" FROM requests{cond}", params).fetchone()
             # P95 只算成功请求（失败请求的耗时没有统计意义）
-            ok_cond = (f"{where} AND status='ok' AND ts >= ?" if where
-                       else " WHERE status='ok' AND ts >= ?")
+            ok_cond = (f"{where} AND status='ok' AND ts >= ?{hicmp}" if where
+                       else f" WHERE status='ok' AND ts >= ?{hicmp}")
             lats = [row[0] for row in self._conn.execute(
                 f"SELECT latency_ms FROM requests{ok_cond}", params).fetchall()
                 if row[0] is not None]
@@ -707,18 +744,20 @@ class Store:
                 "cost_second": round(float(t["csec2"] or 0), 6),
                 "cost_per_request": round(cost / requests_n, 6) if requests_n else 0.0}
 
-    def latency_series(self, days: int = 30, user_id: int | list | None = None) -> dict:
-        """每日耗时序列（仅成功请求）：avg / p95 / TTFT 平均。"""
-        since = self._since(days)
+    def latency_series(self, days: int = 30, user_id: int | list | None = None,
+                       date_from: str | None = None, date_to: str | None = None) -> dict:
+        """每日耗时序列（仅成功请求）：avg / p95 / TTFT 平均。R195：from/to 日历区间。"""
+        lo, hi = self._range_bounds(days, date_from, date_to)
         where, args = self._user_clause(user_id)
-        cond = (f"{where} AND ts >= ?" if where else " WHERE ts >= ?")
-        params = args + (since,)
+        hicmp = " AND ts <= ?" if hi else ""
+        cond = (f"{where} AND ts >= ?{hicmp}" if where else f" WHERE ts >= ?{hicmp}")
+        params = args + (lo,) + ((hi,) if hi else ())
         with self._lock:
             rows = [dict(r) for r in self._conn.execute(
                 "SELECT substr(ts,1,10) AS d, latency_ms AS l, ttft_ms AS t"
                 f" FROM requests{cond} AND status='ok'", params)]
-        start = (datetime.now() - timedelta(days=max(1, int(days)) - 1)).date()
-        day_list = [(start + timedelta(days=i)).isoformat() for i in range(max(1, int(days)))]
+        start, n = self._bucket_days(days, date_from, date_to)
+        day_list = [(start + timedelta(days=i)).isoformat() for i in range(n)]
         by_day: dict[str, list] = {}
         for r in rows:
             by_day.setdefault(r["d"], []).append(r)
@@ -768,12 +807,14 @@ class Store:
         return {"days": days, "today": bool(today), "matrix": matrix, "max": mx,
                 "labels": ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]}
 
-    def mix(self, days: int = 30, user_id: int | list | None = None) -> dict:
-        """区间结构：下游协议 / 流式 / 状态 / 思考策略 / 错误 HTTP 码分布。"""
-        since = self._since(days)
+    def mix(self, days: int = 30, user_id: int | list | None = None,
+            date_from: str | None = None, date_to: str | None = None) -> dict:
+        """区间结构：下游协议 / 流式 / 状态 / 思考策略 / 错误 HTTP 码分布。R195：from/to。"""
+        lo, hi = self._range_bounds(days, date_from, date_to)
         where, args = self._user_clause(user_id)
-        cond = (f"{where} AND ts >= ?" if where else " WHERE ts >= ?")
-        params = args + (since,)
+        hicmp = " AND ts <= ?" if hi else ""
+        cond = (f"{where} AND ts >= ?{hicmp}" if where else f" WHERE ts >= ?{hicmp}")
+        params = args + (lo,) + ((hi,) if hi else ())
         with self._lock:
             def _by(col_sql: str, where_extra: str = "") -> dict:
                 rows = [dict(r) for r in self._conn.execute(
@@ -794,12 +835,14 @@ class Store:
                 "by_reasoning": {k: v for k, v in by_reason.items() if k != "(未记录)"},
                 "by_http_error": {str(h["k"]): h["c"] for h in http}}
 
-    def top_errors(self, days: int = 30, limit: int = 8, user_id: int | list | None = None) -> list[dict]:
-        """区间内 Top 错误原因（截断 140 字符），按次数降序。"""
-        since = self._since(days)
+    def top_errors(self, days: int = 30, limit: int = 8, user_id: int | list | None = None,
+                   date_from: str | None = None, date_to: str | None = None) -> list[dict]:
+        """区间内 Top 错误原因（截断 140 字符），按次数降序。R195：from/to。"""
+        lo, hi = self._range_bounds(days, date_from, date_to)
         where, args = self._user_clause(user_id)
-        cond = (f"{where} AND ts >= ?" if where else " WHERE ts >= ?")
-        params = args + (since,) + (max(1, min(int(limit), 50)),)
+        hicmp = " AND ts <= ?" if hi else ""
+        cond = (f"{where} AND ts >= ?{hicmp}" if where else f" WHERE ts >= ?{hicmp}")
+        params = args + (lo,) + ((hi,) if hi else ()) + (max(1, min(int(limit), 50)),)
         with self._lock:
             rows = [dict(r) for r in self._conn.execute(
                 "SELECT substr(error,1,140) AS reason, http_status,"
@@ -1051,10 +1094,11 @@ class Store:
                 " FROM requests" + where +
                 " GROUP BY platform, model ORDER BY total_tokens DESC", args)]
 
-    def export_csv(self, days: int = 30, user_id: int | list | None = None) -> str:
-        since = self._since(days)
-        sql = "SELECT * FROM requests WHERE ts >= ?"
-        params: tuple = (since,)
+    def export_csv(self, days: int = 30, user_id: int | list | None = None,
+                   date_from: str | None = None, date_to: str | None = None) -> str:
+        lo, hi = self._range_bounds(days, date_from, date_to)   # R195：日历区间
+        sql = "SELECT * FROM requests WHERE ts >= ?" + (" AND ts <= ?" if hi else "")
+        params: tuple = (lo,) + ((hi,) if hi else ())
         uc, ua = self._user_cond(user_id)
         sql += uc
         params = params + ua

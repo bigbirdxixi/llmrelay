@@ -10,6 +10,12 @@
 - 改动面：`storage.cost_series`（`model_only` 组 expr=`model`，未知组回落平台的行为不变）+ `index.html`（`renderUsage` 由 `S.usageGroup` 派生 costGroup、`uCostGroup` 下拉移除、面板标题显示当前维度；`S.costGroup` 状态删除）
 - 回归测试 R194（`cost_series` `model_only` 裸模型名 + 与 `model` 组结构一致）；前端 `node --check` + 隔离实例浏览器实测（切聚合明细下拉 → 每日费用图例/分组跟随、无独立下拉）；全量 164 通过
 
+### 变更：用量统计页日历区间筛选（R195，参考日志页日历控件、精确到日）
+- 动机：用量统计页只有「近 N 天」滚动窗口（uDays 下拉），无法查任意历史区间；日志页已有日历 from/to 体例，用量页对齐（日级即可）
+- 现语义：「用量统计」面板头部在 uDays 旁加「开始/结束」两个 `type=date` 日历（同日志页布局体例）；选定自定义区间后全页区间数据（KPI/费用分项等式/聚合明细/每日曲线/错误摘要/CSV 导出）都跟随该区间，uDays 置灰、点「近 N 天」或「清除区间」回滚动窗口；区间跨度 ≤365 天（超限自动钳结束日并提示），起止倒挂显示警示且不产生数据
+- 改动面：`storage` 新增 `_range_bounds`/`_bucket_days`（from 优先于 days 作下界、to 加闭上界；纯日期边界体例复用日志 `_ts_boundary`：from 当天 00:00:00 起、to 当天 23:59:59 止两端含；series/cost/latency 桶序锚点由 now 改锚 from 日）；`summary/series/cost_series/period/latency_series/mix/top_errors/export_csv` 8 个查询方法 + `/api/stats/{summary,series,cost,period,latency,mix,errors,export.csv}` 8 个端点加 `from`/`to` 参数（缺省行为与 `days` 完全不变）；导出 CSV 自定义区间时文件名带区间（`relay-usage-{from}_to_{to}.csv`）；前端 `renderUsage` 全 fetch 走 `usagePeriodQS()`（自定义 `from=&to=` 优先，否则 `days=N`）
+- 回归测试 R195（独立账号 tenant 视角：两端含边界直证 00:00:00/23:59:59 行都计入、只有 from/只有 to/倒挂空集、桶序锚 from、summary/mix/errors 带区间、导出文件名）；前端 `node --check` + 隔离实例浏览器实测（日历切换 → KPI/曲线/桶序跟随、uDays 互斥、倒挂警示、365 钳制）；全量 165 通过
+
 ## [2.1.3] - 2026-11-28
 
 ### 修复：视频任务状态查询落请求日志（R189，生产反馈）
