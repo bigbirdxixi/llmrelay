@@ -345,7 +345,6 @@ const S = { tab: "overview",
             modelGroups: {full: [], bare: [], aggs: []},
             modelTenants: [],
             users: [],
-            costGroup: "model",      // v2.1.0：用量页「每日费用」曲线分组维度
             pricingRuleRows: null, pricingRules: [] };     // v2.1.2 R182：未保存的价格规则编辑行（null = 尚未开始编辑，按服务端值渲染）+ 弹窗规则下拉用的规则名清单
 const PALETTE = ["#4f8cff","#38bdf8","#34d399","#fbbf24","#f472b6","#a78bfa","#fb923c","#22d3ee","#f87171","#a3e635"];
 
@@ -2085,8 +2084,10 @@ async function renderUsage(){
   const box = $("#tab-usage");
   const days = S.usageDays || 30, group = S.usageGroup || "platform";
   const seriesGroup = ["platform","model","key","dkey","account"].indexOf(group) >= 0 ? group : "total";
-  const costGroup = ["model","dkey","platform","total","key","account"].indexOf(S.costGroup || "") >= 0
-    ? S.costGroup : "model";   // v2.1.0：费用曲线分组（默认按模型）
+  // v2.1.0：费用曲线分组 → v2.1.4 R194：「每日费用」维度跟随「聚合明细」下拉（S.usageGroup）；
+  // 「按天/按下游协议」不适用费用（费用本身按天），回落合计；「按模型」= 裸模型名（model_only）
+  const costGroup = {platform:"platform",model:"model",model_only:"model_only",key:"key",dkey:"dkey",account:"account"}[group] || "total";
+  const costGroupLabel = {platform:"按平台",model:"按平台+模型",model_only:"按模型",key:"按 API Key",dkey:"按下游 key",account:"按账号",total:"合计"}[costGroup];
   // v1.2.3：「星期 × 时段」挪去概览页，这里放「活跃情况」（年份选择与概览共享 S.ovYear）
   const curYear = String(new Date().getFullYear());
   const yrU = S.ovYear || curYear;
@@ -2200,15 +2201,8 @@ async function renderUsage(){
       <div id="usageChart">${usageChartHtml()}</div></div>
     <div class="split">
       <div class="panel">
-        <h2>每日费用 <small>成功调用按配置价格计费（元）· 点图例只看某项</small>
+        <h2>每日费用 <small>成功调用按配置价格计费（元）· 维度跟随「聚合明细」：${costGroupLabel}${(group==="day"||group==="format") ? "（按天/按协议不适用费用）" : ""} · 点图例只看某项</small>
           ${(S.pick && S.pick.cost || []).length ? '<button class="btn sm" onclick="S.pick.cost=[];renderUsage()">重置</button>' : ""}
-          <span style="flex:1"></span>
-          <select id="uCostGroup" style="width:150px" onchange="S.costGroup=this.value;renderUsage()">
-            <option value="model" ${costGroup==="model"?"selected":""}>按模型</option>
-            <option value="dkey" ${costGroup==="dkey"?"selected":""}>按下游 key</option>
-            <option value="platform" ${costGroup==="platform"?"selected":""}>按平台</option>
-            <option value="total" ${costGroup==="total"?"selected":""}>合计</option>
-          </select>
         </h2>
         <div id="costChart">${costChartHtml(cost)}</div>
       </div>

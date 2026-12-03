@@ -5836,3 +5836,21 @@ def test_r192_key_health_visible_and_weights_persist(client, hdr, upstream_port)
         assert got.get("api_keys") and len(got["api_keys"]) == 2, "两 key 都在"
     finally:
         client.delete("/api/providers/r192w", headers=hdr)
+
+
+def test_r194_cost_series_model_only_group(client, hdr, upstream_port):
+    """R194：「每日费用」维度跟随「聚合明细」下拉——cost_series 新增 model_only
+    （裸模型名，与 summary「按模型」同口径；聚合明细 8 个维度里 day/format
+    不适用费用，由前端回落 total，后端未知组保持回落 platform 不变）。"""
+    URL = f"http://127.0.0.1:{upstream_port}/v1/chat/completions"
+    assert _set_pricing(client, hdr, [
+        {"model": "fake/fake-gpt", "request_fee": 0.01, "input_per_1k": 1.0,
+         "output_per_1k": 1.0}]).status_code == 200
+    assert client.post(URL, json={"model": "fake/fake-gpt"}, headers=hdr).status_code == 200
+
+    m = client.get("/api/stats/cost", params={"group_by": "model"}, headers=hdr).json()
+    m_only = client.get("/api/stats/cost", params={"group_by": "model_only"}, headers=hdr).json()
+    # 正断言口径（共享库有历史行，负断言会被无关数据污染）：
+    assert "fake/fake-gpt" in m["keys"], m["keys"]          # model 组 = 平台/模型 拼接
+    assert "fake-gpt" in m_only["keys"], m_only["keys"]      # model_only 组 = 裸模型名
+    assert m_only["group_by"] == "model_only" and len(m_only["rows"]) == len(m["rows"])

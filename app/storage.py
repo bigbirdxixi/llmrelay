@@ -590,10 +590,14 @@ class Store:
         """费用时间序列（v2.1.0 R155）：按天 × 分组，值 = SUM(cost)（元）+ 4 个费用分项
         （请求费/输入/缓存命中/输出，供「费用构成」堆叠展示）。结构同 series()
         （rows 每行：day + 每 key 的 cost + cost/分项合计 + requests），group_by 复用
-        SERIES_GROUPS（platform/model/key/dkey/account/total）。无计费（未配价格）= 全 0。"""
+        SERIES_GROUPS（platform/model/key/dkey/account/total），v2.1.4 R194 起另支持
+        model_only（裸模型名，与 summary 的「按模型」同口径——前端「每日费用」维度
+        跟随用量页「聚合明细」下拉，该维度无对应 SERIES 组）。无计费（未配价格）= 全 0。"""
         since = self._since(days)
         dkey = group_by == "dkey"
         expr = self.SERIES_GROUPS.get(group_by, self.SERIES_GROUPS["platform"])
+        if group_by == "model_only":      # v2.1.4 R194：裸模型名（「聚合明细 按模型」口径）
+            expr = "model"
         if dkey:
             from_clause = "FROM requests r LEFT JOIN api_keys ak ON ak.id = r.dkey_id"
             where, uargs = self._user_cond(user_id, "r.", "AND")
