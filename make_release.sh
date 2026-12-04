@@ -15,8 +15,11 @@ rm -rf .pkgbuild && mkdir -p "$STAGE" dist
 # ---------- 代码 ----------
 cp -r app "$STAGE/"
 mkdir -p "$STAGE/config" "$STAGE/deploy/certs"
-cp run.py requirements.txt requirements-dev.txt pytest.ini README.md DEPLOY.md \
+cp run.py requirements.txt requirements-dev.txt pytest.ini README.md \
    Dockerfile docker-compose.yaml .dockerignore .env.example "$STAGE/"
+# R201：DEPLOY.md 已并入 docs/OPS.md（运维手册，随包发）
+mkdir -p "$STAGE/docs"
+cp docs/OPS.md "$STAGE/docs/"
 cp -r tests "$STAGE/"
 cp deploy/nginx.conf.example deploy/caddy.Caddyfile deploy/nginx-docker.conf "$STAGE/deploy/"
 cp config/upstreams.example.json "$STAGE/config/"

@@ -1,6 +1,6 @@
 # 架构说明
 
-> 模块图、请求流、关键设计决策、容量规划。部署细节（反代 / WSL / 证书）见 [DEPLOY.md](../DEPLOY.md)。
+> 模块图、请求流、关键设计决策、容量规划。部署与运维（反代 / WSL / 证书 / 容量 / 数据库迁移）见 [OPS.md](OPS.md)。
 
 ## 业务架构一览
 
@@ -72,7 +72,7 @@ app/
    │  生成类透传：/v1/images、/v1/videos（含 GET 状态查询）、/v1/audio/speech、/v1/audio/transcriptions、/v1/embeddings
    │  （OpenAI 深路径 /v1/images/generations 为别名；/v1/audio 扁平端点按 content-type 分流：JSON=TTS / multipart=转写）
    │  （model_kind 把关：模型类型与端点不符 400）
-   │  Authorization: Bearer ***
+   │  Authorization: Bearer <你的 API Key>
    ▼
 main.py ── 鉴权（auth.authenticate）
    │        Bearer → 定位账号 + 记录 dkey_id（日志「下游 Key」列）；
@@ -136,7 +136,7 @@ SQLite data/relay.db  →  控制台统计类页面（「概览」KPI+地域地�
 - 磁盘 ≈ 请求条数 × 600 B（100 万请求 ≈ 600 MB）；删数据后要 `VACUUM` 才缩文件
 - 128 MB 限额下能扛：典型 agent 请求（45 KB）750+ 并发 / 满 256K 上下文 ~35 并发 / 满 1M ~11 并发
 
-推荐规格（个人 256 MB ~ 大组织 4 GB，详见 [DEPLOY.md §四](../DEPLOY.md#四容量规划与部署注意)）。
+推荐规格（个人 256 MB ~ 大组织 4 GB，详见 [OPS.md §2](OPS.md#2-服务器配置建议容量)）。
 
 ## 数据布局
 

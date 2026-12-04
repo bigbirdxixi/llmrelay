@@ -29,7 +29,13 @@
 - 现语义：设 `RELAY_TEST_PG_DSN` → conftest 自动建/清 `relay_pgsuite` 库，把整套套件（业务 165 + 机制 10）切到 PGStore 重放；未设 = hermetic sqlite 零变化；设了但 PG 连不上 → 启动显式报错（不静默降级）
 - 重放暴露并修复：`PGConn` 游标适配 `_PGCursor`（非 SELECT 的 fetchone/fetchall 对齐 sqlite 语义返回 None/[]、迭代/上下文透传——修复前「同邮箱重注册」清理路径在 PG 下 500）；测试 r102 的 `lastrowid` 改按 label 回查（后端无关）
 - 回归：hermetic 门禁 169 过 + 6 skip（零回归）；PG 重放 **175/175 全过**（对真实 PostgreSQL 18）
-- README §9 测试节同步；手工切换操作见 `docs/pg-cutover-runbook.md`
+- README §9 测试节同步；手工切换操作见 `docs/OPS.md` §5.1
+
+### 文档：运维手册合并（R201，docs/OPS.md 单一入口）
+- 动机：`DEPLOY.md`（部署/容量/反代/主密钥）与 `docs/pg-cutover-runbook.md`（PG 切换）各自为政且与 README 重叠，内容漂移风险；运维需要一份「服务器配置建议 / 部署 / 迁移 / 使用」单一权威源
+- 改动面：新增 `docs/OPS.md`（8 章：环境拓扑 / 服务器配置建议（容量）/ 部署（compose·WSL·systemd）/ 反向代理 / 数据库运维与迁移（含存量切换六步 + 验证清单）/ 主密钥铁律 / 日常维护（自检·备份·升级·GeoIP）/ 故障 runbook 表）；**删除** `DEPLOY.md` 与 `docs/pg-cutover-runbook.md`（内容全量并入）；README/ARCHITECTURE/CONTRIBUTING/app.geoip 引用改指 `docs/OPS.md`
+- 打包联动：`make_release.sh` 文档清单 `DEPLOY.md` → `docs/OPS.md`（staging 建 docs/ 子目录）；全仓脱敏审计——docs 中 DSN/鉴权头示例一律占位符（`<PG 密码>` / `<你的 API Key>`），tracked 文件零真实凭证（WSL 侧 `/opt/pgsql/.env`、`start-pg.bat` 均宿主机侧且 gitignore 不入库）
+- 纯文档 + 打包清单，无代码行为变化；门禁不变（R200：hermetic 169 过+6 skip；PG 重放 175/175）
 
 
 ## [2.1.4] - 2026-11-29

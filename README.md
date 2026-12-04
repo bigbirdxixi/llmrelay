@@ -160,7 +160,7 @@ ANTHROPIC_AUTH_TOKEN=«redacted:sk-…»
 | GET | `/v1/models/{id}` | 单模型详情（`id` / `created` / `owned_by` / 可选 `context_length`），供客户端模型自省 |
 | GET | `/healthz` | 健康检查 |
 
-鉴权：`Authorization: Bearer *** 或 `x-api-key: ***
+鉴权：`Authorization: Bearer <你的 API Key>` 或 `x-api-key: <你的 API Key>`
 
 > **生成类模型怎么用**（图像 / 视频 / TTS / 转写 / embedding，目前仅 OpenAI 兼容上游）：「拉模型」时响应签名可识别的
 > 生成类/embedding 模型会自动把类型回填进平台配置的 `extra.model_kind`——
@@ -346,7 +346,7 @@ ANTHROPIC_AUTH_TOKEN=«redacted:sk-…»
 概览页另有「**地域访问地图**」：按 `client_ip` 定位请求来源（中国到省、境外到国家、私有段算「局域网/代理出口」），
 颜色深浅 = 该省请求数，省图上叠加**城市热点圆点**（面积 ∝ 该城请求数，取 Top 30；城市名自动转中文），跟随概览的时间范围 chip（今日/7 天/30 天）。
 定位走**双离线库 + 可选高精度**：中国段优先 IP2Region `IP2Region.xdb`（开源免费、精确到城市+运营商，免费 GeoLite2 对国内家宽/运营商 IP 常常只到国家级），境外与未命中落 MaxMind `GeoLite2-City.mmdb`；可选再放 `GeoCN.mmdb`（`RELAY_GEOIP_CN_DB` 指向，大陆 IPv6 段高精度到区县——**v6 请求先查它**出省，缺库/未命中才回退 GeoLite2；大陆 v4 已由 IP2Region 到城市，不再多查此库）；
-三者都是**可选配置**：把文件放入 `data/`（或设 `RELAY_GEOIP_DB` / `RELAY_IP2REGION_XDB` / `RELAY_GEOIP_CN_DB` 指向）即生效，全不配置时该面板显示配置提示、其余功能不受影响（详见 DEPLOY.md §8）。
+三者都是**可选配置**：把文件放入 `data/`（或设 `RELAY_GEOIP_DB` / `RELAY_IP2REGION_XDB` / `RELAY_GEOIP_CN_DB` 指向）即生效，全不配置时该面板显示配置提示、其余功能不受影响（详见 docs/OPS.md §7）。
 直接查 SQL 也行：
 
 ```sql
@@ -387,7 +387,7 @@ llm-relay/
 ├── CHANGELOG.md
 ├── CONTRIBUTING.md
 ├── run.py  start.bat  requirements.txt
-├── Dockerfile  docker-compose.yaml   # 部署：服务器 / WSL 两条路线（见 DEPLOY.md）
+├── Dockerfile  docker-compose.yaml   # 部署：服务器 / WSL / systemd（见 docs/OPS.md §3）
 └── make_release.sh      # 打部署包（代码包 + 可选状态包）
 ```
 

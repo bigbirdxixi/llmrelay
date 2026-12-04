@@ -69,7 +69,7 @@ Anthropic 两套接口）+ 真 relay 实例，走真实请求链路验证——�
 - 新增管理端点：`app/admin.py` 路由 + `tests/test_relay.py` 回归；
   **给 api_keys 等对象加字段时，所有嵌入该对象的端点都要补**（改前
   `grep list_api_keys app/admin.py` 列全嵌入点）。
-- 文档：行为变更同步改 `README.md` / `DEPLOY.md` / `docs/DEEP_DIVE.md` 对应章节；
+- 文档：行为变更同步改 `README.md` / `docs/OPS.md`（运维）/ `docs/DEEP_DIVE.md` 对应章节；
   新功能在 `CHANGELOG.md` 记一行。
 - 提交信息：一句中文说清改了什么，必要时附 R 编号。
 

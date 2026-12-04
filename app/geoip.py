@@ -7,7 +7,7 @@
   国内可用 gitee.com/lionsoul/ip2region（大文件 raw 需登录，走 GitHub 镜像下载）。
 - 境外与 xdb 未命中落 GeoLite2-City.mmdb：环境变量 RELAY_GEOIP_DB，
   默认 <DATA_DIR>/GeoLite2-City.mmdb，需从 MaxMind 免费账号下载（每月可更新），
-  见 DEPLOY.md。
+  见 docs/OPS.md（地域访问地图章）。
 - 读时解析（查询时内存查，微秒级）；两个文件都缺失时功能自动关闭，
   端点返回 db="missing"，前端显示配置提示，不影响其他页面。
 """

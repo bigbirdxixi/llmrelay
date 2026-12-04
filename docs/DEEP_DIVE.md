@@ -172,7 +172,7 @@ ollama（`ollama.com/v1`）实测接受 `reasoning_effort:"none"`，正常返回
 | DELETE | `/api/keys/{key_id}` | 吊销 Key |
 | GET | `/api/settings` | 目录、版本、我的 Key 列表 |
 
-鉴权头写法：`Authorization: Bearer *** → 以该 Key 所属账号身份操作。
+鉴权头写法：`Authorization: Bearer <你的 API Key>` → 以该 API Key 所属账号身份操作。
 
 ## 下游 Key 名称、过期与统计
 
