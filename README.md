@@ -483,14 +483,14 @@ A：是上游**计费**不是配置错。典型如 HuggingFace Inference：`/v1/
 
 **Q：流式回复一下一下地蹦（首字延迟暴涨）？**
 A：反代没关 buffering。Nginx `proxy_buffering off`、Caddy `flush_interval -1`，
-完整四项配置见 [DEPLOY.md §二](DEPLOY.md#二反向代理配置)。
+完整四项配置见 [docs/OPS.md §4 反向代理](docs/OPS.md#4-反向代理)。
 
 **Q：地域访问地图空白 / 只显示「中国大陆（未解析到省）」？**
 A：没放 GeoIP 库，或库覆盖度问题。免费 GeoLite2 对国内家宽/运营商 IP 常只到国家级；
-放 `data/IP2Region.xdb`（开源免费，中国精确到城市）即解决，步骤见 [DEPLOY.md §8](DEPLOY.md#8-地域访问地图可选双-geoip-库)。
+放 `data/IP2Region.xdb`（开源免费，中国精确到城市）即解决，步骤见 [docs/OPS.md §7](docs/OPS.md#7-日常使用与例行维护)。
 
 **Q：能横向扩多副本 / 多进程吗？**
-A：不能。key 冷却状态在进程内存，必须单进程（见 [DEPLOY.md §四](DEPLOY.md#四容量规划与部署注意)）。
+A：不能。key 冷却状态在进程内存，必须单进程（见 [docs/OPS.md §2 容量](docs/OPS.md#2-服务器配置建议容量)）。
 统计库 v2.2.0 起可选 PostgreSQL（[§11](#11-postgresql可选v220)）——但切 PG 只是解决
 并发写/大体量查询并为多实例铺路，多副本要等「共享状态表 + 配置同步」立项，现在不行。
 
