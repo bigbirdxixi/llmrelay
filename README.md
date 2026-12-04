@@ -403,13 +403,17 @@ python -m pytest -q
 流式/非流式、工具调用翻译、usage 精确落库、est 降级、错误透传、统计聚合、
 key 轮换、平台 CRUD。
 
-PostgreSQL 后端的回归是 **opt-in**（默认门禁保持全离线、零改动）：
+PostgreSQL 后端的回归是 **opt-in**（默认门禁保持全离线、零改动）。设了
+`RELAY_TEST_PG_DSN` 时是**全量套件 PG 重放**（R200）：conftest 自动建一个干净的
+`relay_pgsuite` 库（每轮清 schema），把整套业务/网关测试的存储后端切到 PGStore，
+`tests/test_db_postgres.py` 的 10 条机制测试则跑在 DSN 指向的库上：
 
 ```bash
-RELAY_TEST_PG_DSN=postgresql://user:<PG 密码>@host:5432/dbname python -m pytest tests/test_db_postgres.py -v
+RELAY_TEST_PG_DSN=postgresql://user:<PG 密码>@host:5432/dbname python -m pytest -q
 ```
 
-未设 `RELAY_TEST_PG_DSN` 时整个 PG 套件自动跳过（覆盖与说明见该文件头注释）。
+未设 `RELAY_TEST_PG_DSN` 时全离线 sqlite 门禁（PG 机制 6 条自动 skip，零改动）；
+设了但 PG 连不上会在启动时显式报错（不会静默降级回 sqlite），提示先起 PG 容器。
 
 ## 10. 支持的上游平台
 

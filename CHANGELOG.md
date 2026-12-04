@@ -24,6 +24,13 @@
 - 现语义：`tests/test_db_postgres.py`——未设 `RELAY_TEST_PG_DSN` 时全套 skip（默认门禁保持 hermetic 全离线）；设了则对真实 PG 实例跑。README §9 测试加 opt-in 说明；新增 §11「PostgreSQL（可选）」（开启/迁移口径/compose sidecar 示例/「切 PG ≠ 可多副本」注记）；目录结构加 db.py 行；FAQ「多副本」答案更新（PG 开关已可用、多实例仍待「共享状态表+配置同步」立项）
 - 全量 175（hermetic 门禁 169 通过 + 6 条 PG opt-in skip；PG 套件对真实 PostgreSQL 18 十项全过）
 
+### 新增：全量套件 PG 重放（R200，RELAY_TEST_PG_DSN 切换整套测试后端）
+- 动机：R196–R197 双后端只有机制层回归（10 条），业务层代码（注册清理、key 加密迁移幂等等）从未在 PG 上跑过；若新增代码写了 sqlite 方言 SQL，默认 sqlite 门禁发现不了
+- 现语义：设 `RELAY_TEST_PG_DSN` → conftest 自动建/清 `relay_pgsuite` 库，把整套套件（业务 165 + 机制 10）切到 PGStore 重放；未设 = hermetic sqlite 零变化；设了但 PG 连不上 → 启动显式报错（不静默降级）
+- 重放暴露并修复：`PGConn` 游标适配 `_PGCursor`（非 SELECT 的 fetchone/fetchall 对齐 sqlite 语义返回 None/[]、迭代/上下文透传——修复前「同邮箱重注册」清理路径在 PG 下 500）；测试 r102 的 `lastrowid` 改按 label 回查（后端无关）
+- 回归：hermetic 门禁 169 过 + 6 skip（零回归）；PG 重放 **175/175 全过**（对真实 PostgreSQL 18）
+- README §9 测试节同步；手工切换操作见 `docs/pg-cutover-runbook.md`
+
 
 ## [2.1.4] - 2026-11-29
 

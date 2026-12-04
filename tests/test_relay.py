@@ -2887,10 +2887,12 @@ def test_r102_unmigrated_row_falls_back_to_plaintext_lookup(client, hdr):
     from app.main import store
     admin_id = store.first_admin()["id"]
     with store._lock:
+        # R200 双后端：id 取法后端无关（sqlite 用 lastrowid；PG 游标无 lastrowid → 按 label 回查）
         cur = store._conn.execute(
             "INSERT INTO api_keys (user_id, key, label, created_at) VALUES (?,?,?,?)",
             (admin_id, "sk-relay-unmigrated-test-key", "legacy-fallback", store._now()))
-        legacy_id = cur.lastrowid
+        legacy_id = store._conn.execute(
+            "SELECT id FROM api_keys WHERE label = ?", ("legacy-fallback",)).fetchone()[0]
         store._conn.commit()
     try:
         r = client.get("/v1/models", headers={"authorization": "Bearer sk-relay-unmigrated-test-key"})

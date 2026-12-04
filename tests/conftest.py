@@ -13,6 +13,35 @@ _TMP = Path(tempfile.mkdtemp(prefix="relay-test-"))
 os.environ["RELAY_CONFIG_DIR"] = str(_TMP / "config")
 os.environ["RELAY_DATA_DIR"] = str(_TMP / "data")
 
+# v2.2.0 R200：全量套件 PG 重放（opt-in）——设了 RELAY_TEST_PG_DSN 时，把整套业务/网关
+# 测试在干净的 relay_pgsuite 库上以 PGStore 重放一遍（验证全部 Store 方法的 PG 方言路径）；
+# 未设时保持 hermetic 全 sqlite 缺省门禁，零变化。
+_PG_SUITE_DSN = (os.environ.get("RELAY_TEST_PG_DSN") or "").strip()
+if _PG_SUITE_DSN:
+    try:
+        import psycopg
+
+        _base, _dbname = _PG_SUITE_DSN.rsplit("/", 1)
+        _suite_db = "relay_pgsuite"
+        _maint = psycopg.connect(_base + "/postgres", autocommit=True)
+        _has = _maint.execute(
+            "SELECT 1 FROM pg_database WHERE datname = %s", (_suite_db,)).fetchone()
+        if not _has:
+            _maint.execute(f"CREATE DATABASE {_suite_db}")
+        _maint.close()
+        _suit = psycopg.connect(_base + "/" + _suite_db, autocommit=True)
+        _suit.execute("DROP SCHEMA public CASCADE")
+        _suit.execute("CREATE SCHEMA public")
+        _suit.close()
+        os.environ["RELAY_DB_BACKEND"] = "postgres"
+        os.environ["RELAY_PG_DSN"] = _base + "/" + _suite_db
+        print(f"[conftest] PG 重放模式：全量套件跑在 {os.environ['RELAY_PG_DSN']}（每轮自动清库）")
+    except Exception as _e:  # noqa: BLE001
+        raise SystemExit(
+            "RELAY_TEST_PG_DSN 已设但 PG 连不上（" + str(_e) + "）。\n"
+            "先起容器：wsl.exe -d Ubuntu -- docker start relay-pg\n"
+            "若要跑 hermetic 缺省门禁，请先 unset RELAY_TEST_PG_DSN")
+
 import pytest  # noqa: E402
 import uvicorn  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402

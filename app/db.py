@@ -152,14 +152,50 @@ class _PGRowItem(tuple):
         return super().__getitem__(k)
 
 
+class _PGCursor:
+    """psycopg 游标的 fetchone/fetchall 宽容适配（R200）：
+    sqlite3 对「非 SELECT 语句 fetchone」返回 None；psycopg 抛 ProgrammingError
+    （the last operation didn't produce records）。对齐 sqlite 语义：吞掉 → None/[]。"""
+
+    def __init__(self, cur, psycopg_mod):
+        self._c = cur
+        self._ps = psycopg_mod
+
+    def fetchone(self):
+        try:
+            return self._c.fetchone()
+        except self._ps.ProgrammingError:
+            return None
+
+    def fetchall(self):
+        try:
+            return self._c.fetchall()
+        except self._ps.ProgrammingError:
+            return []
+
+    def __iter__(self):
+        # Store 里有直接 `for r in conn.execute(...)` 的用法（psycopg 游标本身可迭代）
+        return iter(self._c)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return None
+
+    def __getattr__(self, name):  # 其余属性（rowcount/description…）透传
+        return getattr(self._c, name)
+
+
 class PGConn:
     """psycopg3 连接的 sqlite3.Connection API 面（Store 用到的子集）：
     execute / executemany / commit（autocommit 下 no-op，保持接口一致）/ close。
     占位符：Store 全仓 SQL 用 sqlite 风格 `?` → 此处统一转 psycopg 的 `%s`
     （仅在有参数时转换；本仓 SQL 无 % 字面量，无转义冲突）。"""
 
-    def __init__(self, conn):
+    def __init__(self, conn, psycopg_mod):
         self._c = conn
+        self._ps = psycopg_mod
 
     def execute(self, sql: str, args: tuple = ()):
         args = tuple(args)
@@ -169,7 +205,7 @@ class PGConn:
         else:
             cur = self._c.execute(sql)
         cur.row_factory = _PGRow
-        return cur
+        return _PGCursor(cur, self._ps)
 
     def executemany(self, sql: str, seq):
         # psycopg3 的 executemany 在 Cursor 上（Connection 没有）
@@ -208,7 +244,7 @@ class PGStore(Store):
             raise RuntimeError(
                 f"无法连接 PostgreSQL（{_mask_dsn(dsn)}）：{e}\n"
                 "请检查 RELAY_PG_DSN / 网络 / PG 服务，或把 RELAY_DB_BACKEND 改回 sqlite 重启") from e
-        self._conn = PGConn(conn)
+        self._conn = PGConn(conn, psycopg)
         for stmt in pg_base_ddl():
             self._conn.execute(stmt)
         self._migrate()

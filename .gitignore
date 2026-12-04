@@ -5,6 +5,8 @@ config/clients.json
 config/settings.json
 config/tenants/
 .env
+# PG 启动器（含 DSN 口令，各机不同；start.bat 是干净的 sqlite 版可提交）
+start-pg.bat
 
 # 发布产物（tar.gz 包走 GitHub Releases，不进仓库）
 dist/
