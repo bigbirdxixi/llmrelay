@@ -1468,6 +1468,8 @@ async def settings(request: Request, _: None = Depends(auth)):
         "base_url": f"http://{config.HOST}:{config.PORT}",
         "base_path": config.get_base_path(),
         "base_path_env_locked": config.base_path_env_locked(),
+        # v2.2.0 R196：控制台「运行信息」表 DB 行（后端 + 版本；PG 模式含脱敏 DSN/迁移信息）
+        "db": store.db_info(),
     }
 
 

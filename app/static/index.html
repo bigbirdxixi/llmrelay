@@ -3304,6 +3304,7 @@ async function renderSettings(){
       <h2>运行信息</h2>
       <table><tbody>
         <tr><td class="dim">版本</td><td class="mono">${esc(s.version)}</td></tr>
+        <tr><td class="dim">数据库</td><td class="mono">${esc(s.db ? s.db.label : "SQLite")}</td></tr>
         <tr><td class="dim">Base URL</td><td class="mono">${esc(base + "/v1")}</td></tr>
         <tr><td class="dim">OpenAI 协议</td><td class="mono">POST ${esc(base)}/v1/chat/completions</td></tr>
         <tr><td class="dim">Anthropic 协议</td><td class="mono">POST ${esc(base)}/v1/messages</td></tr>
