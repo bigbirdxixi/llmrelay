@@ -71,7 +71,7 @@ flowchart TB
     u3[Ollama 本地 / 私有部署]
   end
 
-  store[(SQLite relay.db<br/>每请求一行：用量 / 延迟 / 错误 / 计费分项 cost<br/>生成产物 output_info（截断文本，媒体不落库）<br/>不存对话内容)]
+  store[(SQLite relay.db<br/>每请求一行：用量 / 延迟 / 错误 / 计费分项 cost<br/>生成产物 output_info（截断文本，媒体不落库）<br/>不存对话内容<br/>v2.2.0+ 可切 PostgreSQL（RELAY_DB_BACKEND=postgres）)]
   web[Web 控制台<br/>概览（含地域地图）/ 上游平台 / 用量统计 / 请求日志 / 账号 / 设置]
 
   c1 -- OpenAI 协议 /v1/chat/completions --> auth
@@ -367,6 +367,7 @@ llm-relay/
 │   ├── auth.py          # 账号体系：邮箱+密码、会话、每账号 API Key
 │   ├── crypto.py        # API key 加解密：HMAC-SHA256 验签 + AES-GCM 存储（主密钥 S，DB/备份泄露 ≠ key 泄露）
 │   ├── storage.py       # SQLite 用量存储 + 聚合查询（自动加列迁移）
+│   ├── db.py            # DB 后端开关（v2.2.0：缺省 SQLite / 可选 PostgreSQL + 归档迁移）
 │   ├── admin.py         # 管理 API + 21 家上游预设
 │   ├── pricing.py       # 计费：价格规则（请求费/输入/缓存/输出/秒费）+ 费用计算 + 租户隔离
 │   ├── mailer.py        # 邮箱确认（magic link，SMTP / 日志双模式）
@@ -402,6 +403,14 @@ python -m pytest -q
 流式/非流式、工具调用翻译、usage 精确落库、est 降级、错误透传、统计聚合、
 key 轮换、平台 CRUD。
 
+PostgreSQL 后端的回归是 **opt-in**（默认门禁保持全离线、零改动）：
+
+```bash
+RELAY_TEST_PG_DSN=postgresql://user:<PG 密码>@host:5432/dbname python -m pytest tests/test_db_postgres.py -v
+```
+
+未设 `RELAY_TEST_PG_DSN` 时整个 PG 套件自动跳过（覆盖与说明见该文件头注释）。
+
 ## 10. 支持的上游平台
 
 控制台内置 **21 家预设模板**（「新增平台」下拉框直接选，自动填 base_url / 协议 / 模型）：
@@ -415,7 +424,58 @@ Google AI Studio（Gemini）、火山方舟（豆包）、阶跃星辰（StepFun
 其他 OpenAI 兼容 / Anthropic 原生网关均可**自定义**接入（填 base_url + 模型即可）。
 想加新厂商？按 [CONTRIBUTING.md](CONTRIBUTING.md#新增上游平台预设) 提 PR。
 
-## 11. FAQ
+## 11. PostgreSQL（可选，v2.2.0）
+
+统计/账号/Key 存储缺省 **SQLite**（零配置、tar 包部署、单文件备份）；
+数据量大、要并发写或多进程，或为将来铺路时，可切 PostgreSQL——**缺省路径完全不变，不配 = 无感知**。
+
+### 开启
+
+```bash
+# 1) 备一个 PG 实例（或 compose 里挂一个），设环境变量：
+RELAY_DB_BACKEND=postgres
+RELAY_PG_DSN=postgresql://relay:<PG 密码>@127.0.0.1:5432/llmrelay
+
+# 2) 重启。启动自检：缺 DSN / 连不上 / SELECT 1 失败 → fail-fast 报错（带诊断文案）。
+```
+
+- 方言层收敛在 `app/db.py`（PGStore 是 Store 子类，上层 API 无感）；金额保持浮点
+  （DOUBLE PRECISION），计费语义不变。
+- **存量数据迁移**：PG 侧为空（users 表 0 行）且本地 `data/relay.db` 有数据时，
+  启动时自动一次性迁移 6 张表（主键幂等 + identity 序列对齐，防断号撞号）；
+  sessions 一起迁（登录态延续）。旧 sqlite 文件**永不删**（留作冷归档），
+  旁落 `relay.db.migrated` 标记 → 重启幂等不重迁。
+- **PG 非空默认跳过合并**（机器不猜两个数据集怎么合）；确需合并设
+  `RELAY_DB_MIGRATE=force` 走主键 ON CONFLICT DO NOTHING 幂等合并。
+- 回滚 = `RELAY_DB_BACKEND` 改回 sqlite 重启；注意迁移后 PG 里新写的数据不在 sqlite 里。
+- 设置页「运行信息」表可看当前 DB 后端/版本/迁移时间。
+
+### docker compose 挂 PG（示例）
+
+```yaml
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: relay
+      POSTGRES_PASSWORD: <PG 密码>
+      POSTGRES_DB: llmrelay
+    volumes: [pgdata:/var/lib/postgresql/data]
+    # 不暴露到宿主机；relay 容器走服务名直连
+  relay:
+    # ...（现有 image/ports/volumes 不变）...
+    environment:
+      RELAY_DB_BACKEND: postgres
+      RELAY_PG_DSN: postgresql://relay:<PG 密码>@postgres:5432/llmrelay
+    depends_on: [postgres]
+volumes:
+  pgdata:
+```
+
+> 切 PG **不等于**可以立刻多副本：key 冷却/健康等运行时状态仍在进程内存，
+> 单实例仍是唯一支持的部署形态（多实例立项另起：共享状态表 + 配置同步）。
+
+## 12. FAQ
 
 **Q：「拉模型」成功但「测试」报 402 / 402 payment required？**
 A：是上游**计费**不是配置错。典型如 HuggingFace Inference：`/v1/models` 拉清单免费永远能过，
@@ -430,14 +490,15 @@ A：没放 GeoIP 库，或库覆盖度问题。免费 GeoLite2 对国内家宽/�
 放 `data/IP2Region.xdb`（开源免费，中国精确到城市）即解决，步骤见 [DEPLOY.md §8](DEPLOY.md#8-地域访问地图可选双-geoip-库)。
 
 **Q：能横向扩多副本 / 多进程吗？**
-A：不能。统计库是 SQLite 单写者、key 冷却状态在进程内存，必须单进程（见 [DEPLOY.md §四](DEPLOY.md#四容量规划与部署注意)）。
-要横向扩需换 Postgres + Redis。
+A：不能。key 冷却状态在进程内存，必须单进程（见 [DEPLOY.md §四](DEPLOY.md#四容量规划与部署注意)）。
+统计库 v2.2.0 起可选 PostgreSQL（[§11](#11-postgresql可选v220)）——但切 PG 只是解决
+并发写/大体量查询并为多实例铺路，多副本要等「共享状态表 + 配置同步」立项，现在不行。
 
 **Q：第二个账号注册后登录不了 / 没有 Key？**
 A：第二个及以后的账号需点邮件里的**确认链接（30 分钟有效）**才激活。
 没配 SMTP 时链接打进服务器日志（`[mail/log]`），手动打开即可。
 
-## 12. 安全须知
+## 13. 安全须知
 
 - **公网暴露**：务必设 `RELAY_CORS_ORIGINS=https://你的域名` 收紧跨域；
   各账号的 API Key 是明文中转凭证，别提交进客户端代码仓库。
@@ -448,11 +509,11 @@ A：第二个及以后的账号需点邮件里的**确认链接（30 分钟有�
 - **上游 4xx 不是本项目的错**：400/429/402 多为上游参数/限流/计费问题，
   日志页点开 err 徽章可看上游原始报文。
 
-## 13. License
+## 14. License
 
 [MIT](LICENSE) — 个人自用、团队内网、二次开发都可以。
 
-## 14. 致谢
+## 15. 致谢
 
 这个项目本身是「用 AI 写 AI 中转站」的 **vibe coding** 实践——全程由 AI 代理自主完成、作者在技术栈架构及关键处拍板，特此鸣谢：
 

@@ -2,6 +2,29 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/)，版本号用 SemVer。
 
+## [2.2.0] - 2026-12-04
+
+### 新增：PostgreSQL 双后端开关（R196，RELAY_DB_BACKEND=postgres + RELAY_PG_DSN）
+- 动机：SQLite 零依赖单文件是部署卖点，但数据量大 / 要并发写 / 为多实例铺路时需要事务数据库；本轮 = 同 schema 双后端可切换，**缺省路径零改动（不配 = 无感知）**，不碰多实例/配置同步/中间件
+- 现语义：`RELAY_DB_BACKEND=postgres` + `RELAY_PG_DSN` → PGStore（Store 子类，上层 API 无感）；方言差异收敛 10 处（DDL AUTOINCREMENT→IDENTITY(BY DEFAULT) / PRAGMA table_info→information_schema / INSERT OR REPLACE→ON CONFLICT / round()→numeric 强转回 DOUBLE PRECISION / lastrowid→RETURNING id / 占位符 ?→%s / executemany 在 Cursor / row_factory 双协议 / BYTEA 读回 memoryview→bytes() / 金额保持浮点不迁 NUMERIC）。fail-fast：缺 DSN / 连不上 / SELECT 1 失败 → 启动报错带诊断文案（脱敏 DSN 回显）。psycopg3（纯 Python + 预编译 wheel）惰性 import——sqlite 路径没装它也是零成本
+- 改动面：`app/db.py`（新增：PGConn 适配层 / PGStore / pg_base_ddl / open_store 工厂）+ `app/storage.py`（Store.backend 属性 + sqlite 侧 db_info）+ `app/main.py`（Store→open_store）+ `requirements.txt`（psycopg[binary]>=3.1）+ `.env.example`（RELAY_DB_BACKEND/RELAY_PG_DSN/RELAY_DB_MIGRATE）
+- 回归测试 R196（hermetic 4 条：缺省后端/未知后端/缺 DSN/缺 psycopg 的 fail-fast 路径恒跑）+ opt-in `RELAY_TEST_PG_DSN` PG 套件（建表最终形态/写读 round-trip/RETURNING id/sessions+meta upsert/totals 冒烟/BYTEA key_mac·key_enc 全链路含验签主路径）——对真实 PostgreSQL 18 全部通过
+
+### 新增：SQLite 归档 → PostgreSQL 一次性迁移（R197，三条件自动 + force 幂等合并）
+- 动机：存量部署切 PG 要带历史数据（账号/会话/Key/请求日志/meta）；sessions 一起迁（登录态延续）
+- 现语义：backend=postgres 且 PG 侧空（users=0 行）且本地 sqlite 有数据且无 `.migrated` 标记 → 启动时一次性迁移（主键 ON CONFLICT DO NOTHING 幂等 + identity 序列对齐防断号撞号 + requests 大表 executemany 1000/批 + meta 记 `migrated_to_pg_at` + 旁落 `relay.db.migrated` 标记→重启不重迁）；**PG 非空默认跳过**（机器不猜两个数据集怎么合），`RELAY_DB_MIGRATE=force` 才是幂等合并路径。旧 sqlite 文件**永不删**（冷归档）；回滚 = 改回 sqlite 重启（迁移后 PG 新写的数据不在 sqlite 里）
+- 回归测试 R197（迁移测试：行数/内容/identity 对齐=新插 id=max+1/meta 标记/幂等重跑；open_store 判定三分支：自动迁+落标记 / 标记在跳过 / PG 非空无 force 跳过）
+
+### 新增：设置页「运行信息」加「数据库」行（R198，R152 运行信息表先例）
+- 现语义：`/api/settings` 加 `db` 字段——sqlite 显示「SQLite <版本>」；PG 显示「PostgreSQL <版本> · 脱敏 DSN · SQLite 归档保留 · 迁移于 <时刻>」（密码脱敏只在服务端做，永不出 server）
+- 改动面：`admin.py` /api/settings + `index.html` 运行信息表
+- 回归测试 R198（hermetic：sqlite db_info 标签断言；PG 侧标签在 opt-in 套件对活实例断言）
+
+### 新增：PG opt-in 回归套件与文档同步（R199，全离线门禁零改动）
+- 现语义：`tests/test_db_postgres.py`——未设 `RELAY_TEST_PG_DSN` 时全套 skip（默认门禁保持 hermetic 全离线）；设了则对真实 PG 实例跑。README §9 测试加 opt-in 说明；新增 §11「PostgreSQL（可选）」（开启/迁移口径/compose sidecar 示例/「切 PG ≠ 可多副本」注记）；目录结构加 db.py 行；FAQ「多副本」答案更新（PG 开关已可用、多实例仍待「共享状态表+配置同步」立项）
+- 全量 175（hermetic 门禁 169 通过 + 6 条 PG opt-in skip；PG 套件对真实 PostgreSQL 18 十项全过）
+
+
 ## [2.1.4] - 2026-11-29
 
 ### 变更：「每日费用」维度跟随「聚合明细」下拉（R194，维度去重联动）
