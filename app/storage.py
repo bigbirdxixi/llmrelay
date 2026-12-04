@@ -125,6 +125,8 @@ _DKEY_LABEL_EXPR = (
 
 
 class Store:
+    backend = "sqlite"    # v2.2.0 R196：DB 后端标识（PGStore 覆写为 "postgres"）
+
     def __init__(self, db_path: Path):
         db_path.parent.mkdir(parents=True, exist_ok=True)
         self.db_path = db_path
@@ -1557,3 +1559,7 @@ class Store:
                 self._conn.close()
             except Exception:
                 pass
+
+    # ---------- 运行信息（v2.2.0 R196：控制台「运行信息」表 DB 行）----------
+    def db_info(self) -> dict:
+        return {"backend": "sqlite", "label": f"SQLite {sqlite3.sqlite_version}"}

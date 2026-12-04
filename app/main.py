@@ -26,12 +26,14 @@ from .tenants import (TenantRegistries, has_encrypted_tenant_files,
                       migrate_one_tenant_file, migrate_tenant_files)
 from .gateway import Gateway, UpstreamError, error_response, new_request_id
 from .registry import Registry
-from .storage import Store
+from .db import open_store
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 
-store = Store(config.DB_FILE)
+# v2.2.0 R196：DB 后端开关（缺省 sqlite 零感知；RELAY_DB_BACKEND=postgres + RELAY_PG_DSN 走 PG，
+# fail-fast 诊断 + SQLite 归档一次性迁移逻辑见 app/db.py open_store）
+store = open_store(config.DB_FILE)
 tenants = TenantRegistries(config.CONFIG_DIR / "tenants", config.UPSTREAMS_FILE, store)
 gw = Gateway(tenants, store)
 registry = tenants          # 兼容老代码/测试里的 registry.reload()

@@ -4,3 +4,6 @@ httpx[socks]>=0.27
 pydantic>=2.7
 maxminddb>=3.0
 cryptography>=42
+# v2.2.0：PostgreSQL 可选后端（RELAY_DB_BACKEND=postgres）。纯 Python 驱动 + 预编译 wheel，
+# 不破坏 tar 包部署；sqlite 缺省路径零感知（装着不用 = 零成本）
+psycopg[binary]>=3.1
