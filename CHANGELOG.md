@@ -37,6 +37,12 @@
 - 打包联动：`make_release.sh` 文档清单 `DEPLOY.md` → `docs/OPS.md`（staging 建 docs/ 子目录）；全仓脱敏审计——docs 中 DSN/鉴权头示例一律占位符（`<PG 密码>` / `<你的 API Key>`），tracked 文件零真实凭证（WSL 侧 `/opt/pgsql/.env`、`start-pg.bat` 均宿主机侧且 gitignore 不入库）
 - 纯文档 + 打包清单，无代码行为变化；门禁不变（R200：hermetic 169 过+6 skip；PG 重放 175/175）
 
+### 新增：compose 内置 PG sidecar 编排 + WSL 本地验证 PG 入 OPS（R202）
+- `docker-compose.yaml` 增 `postgres` 服务（`with-postgres` profile，postgres:18、不发布端口、`./pgdata` bind、healthcheck；应用侧 `RELAY_DB_BACKEND`/`RELAY_PG_DSN` 透传 + `depends_on`（profile 未启用时自动忽略，缺省 sqlite 路径零影响；生产 compose v2.27 语义））
+- `.env.example` 增 `RELAY_PG_PASSWORD`；README §11 compose 示例改内置 sidecar 流程（镜像 16→18、profile + .env 三行）
+- `docs/OPS.md` 增 §5.4「WSL 本地验证 PG（relay-pg，仅本地开发/验证）」（搭建/日常/库约定/恢复；与生产 sidecar 明确分界）+ §3.1 sidecar 段 + §8 runbook 增生产 PG 行
+- 回归：`test_r202_compose_pg_sidecar`（compose/.env 结构断言，零新依赖）
+
 
 ## [2.1.4] - 2026-11-29
 

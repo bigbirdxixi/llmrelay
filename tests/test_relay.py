@@ -5923,3 +5923,27 @@ def test_r195_usage_calendar_range(client, hdr, upstream_port):
     assert "relay-usage-" in q("/api/stats/export.csv", **{"from": d2, "to": d2}).headers[
         "content-disposition"]
     assert "relay-usage-30d.csv" in q("/api/stats/export.csv").headers["content-disposition"]
+
+
+# ---------------------------------------------------------------------------
+# R202：compose 内置 PG sidecar 编排（with-postgres profile；缺省 sqlite 路径零影响）
+# ---------------------------------------------------------------------------
+def test_r202_compose_pg_sidecar():
+    """R202：docker-compose.yaml 的 PG sidecar 结构与 .env.example 透传齐备（结构断言，零新依赖）。"""
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    text = (root / "docker-compose.yaml").read_text(encoding="utf-8")
+    for anchor in (
+        "postgres:18",
+        "with-postgres",
+        "POSTGRES_DB: llmrelay",
+        "pg_isready",
+        "./pgdata:/var/lib/postgresql/data",
+        "RELAY_DB_BACKEND: ${RELAY_DB_BACKEND:-sqlite}",
+        "RELAY_PG_DSN: ${RELAY_PG_DSN:-}",
+        "POSTGRES_PASSWORD: ${RELAY_PG_PASSWORD:-relay}",
+        "condition: service_healthy",
+    ):
+        assert anchor in text, f"docker-compose.yaml 缺 {anchor!r}"
+    env = (root / ".env.example").read_text(encoding="utf-8")
+    assert "RELAY_PG_PASSWORD" in env

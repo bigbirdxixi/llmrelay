@@ -59,6 +59,13 @@ services:
       # RELAY_GEOIP_DB: /app/geoip/GeoLite2-City.mmdb
       # 不设时该功能自动关闭（页面显示配置提示），其余功能不受影响
 
+      # ---- 数据库后端（v2.2.0，缺省 sqlite 零配置）----
+      # 切内置 PG sidecar（下方 postgres 服务，--profile with-postgres 启动）时，在 .env 设：
+      #   RELAY_DB_BACKEND=postgres
+      #   RELAY_PG_DSN（host 为服务名 postgres；格式与 RELAY_PG_PASSWORD 见 .env.example / README §11）
+      RELAY_DB_BACKEND: ${RELAY_DB_BACKEND:-sqlite}
+      RELAY_PG_DSN: ${RELAY_PG_DSN:-}
+
     volumes:
       - ./config:/app/config      # upstreams.json / settings.json / 证书
       - ./data:/app/data          # relay.db（用量库）
@@ -80,6 +87,11 @@ services:
 
     security_opt:
       - no-new-privileges:true
+
+    # 未启用 with-postgres profile 时 postgres 服务不存在，此依赖自动忽略（缺省 sqlite 路径零影响）
+    depends_on:
+      postgres:
+        condition: service_healthy
 
     # SQLite 是单文件 + 单进程写，不要起多副本；资源上限按需调整
     deploy:
@@ -113,6 +125,41 @@ services:
     volumes:
       - ./deploy/nginx-docker.conf:/etc/nginx/conf.d/default.conf:ro
       - ./deploy/certs:/etc/nginx/certs:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+# ---------------------------------------------------------------------------
+# 可选：PostgreSQL sidecar（数据量大 / 要并发写时把存储切 PG，v2.2.0）
+#   1) .env 加三行：
+#        RELAY_DB_BACKEND=postgres
+#        RELAY_PG_DSN=postgresql://relay:<PG 密码>@postgres:5432/llmrelay
+#        RELAY_PG_PASSWORD=*** 强口令>   # sidecar 口令（缺省 relay，生产务必设强口令）
+#   2) docker compose --profile with-postgres up -d
+#      （应用等 PG healthy 再起；首启自动一次性迁移 SQLite 归档，
+#       旧 data/relay.db 留冷归档；PG 数据在 ./pgdata/ bind，备份 tar 时一并带上）
+#   PG 不发布端口：只在 compose 网络内可达（应用以服务名 postgres 直连）
+# ---------------------------------------------------------------------------
+  postgres:
+    image: postgres:18
+    container_name: llm-relay-pg
+    profiles: ["with-postgres"]
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      POSTGRES_DB: llmrelay
+      POSTGRES_USER: relay
+      POSTGRES_PASSWORD: ${RELAY_PG_PASSWORD:-relay}
+    volumes:
+      - ./pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U relay -d llmrelay"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
     logging:
       driver: json-file
       options:

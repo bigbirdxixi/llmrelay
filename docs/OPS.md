@@ -112,6 +112,10 @@ docker compose logs --tail=50
 想多挂 Nginx 容器（不用宿主机 Nginx 时）：`docker compose --profile with-nginx up -d`，
 证书放 `deploy/certs/`（`fullchain.pem` / `privkey.pem`）。
 
+**可选：内置 PG sidecar（v2.2.0，存储切 PostgreSQL）**：`docker compose --profile with-postgres up -d`，
+并在 `.env` 加 `RELAY_DB_BACKEND=postgres` + `RELAY_PG_DSN`（host 为服务名 `postgres`）+ `RELAY_PG_PASSWORD`（强口令）；
+首启自动一次性迁移 SQLite 归档（旧 `data/relay.db` 留冷归档）；PG 数据在 `./pgdata/`——备份 tar 时与 `config`/`data` 一起带上。详见 README §11。
+
 ### 3.2 首次进入
 浏览器开 `http://<服务器IP>:8800/`（配好反代后是域名）：
 1. 库里没账号 → 页面自动切成**注册**；**第一个注册的账号自动成为管理员**（免邮箱确认）并自动发一把默认 API Key
@@ -213,6 +217,8 @@ wsl -d Ubuntu -- bash -c 'cd /opt/pgsql && docker compose ps'   # healthy
 # 先停当前 8800 进程（端口/数据串用）
 ```
 
+（relay-pg 还没搭？见 §5.4；生产 compose 部署用内置 sidecar，见 §3.1——两者完全独立）
+
 **1. 创建用户（role，一次性）**——应用 DSN 用**专用 role `relay`**（自己库的 owner 权限：建表/序列够用，不需 superuser）；`postgres` 超管只做管理操作（口令在 `/opt/pgsql/.env`）：
 ```powershell
 # 查 relay 是否已存在（应回 relay）：
@@ -275,6 +281,26 @@ wsl -d Ubuntu -- docker start relay-pg
 - WAL 膨胀：`sqlite3 data/relay.db "PRAGMA wal_checkpoint(TRUNCATE);"` 或重启一次
 - 缩文件：大删除后 `VACUUM`
 
+### 5.4 WSL 本地验证 PG（relay-pg，仅本地开发/验证）
+> **边界**：`relay-pg`（WSL Ubuntu 的 `/opt/pgsql`）只服务 Windows 本机 8800/8811 开发验证实例（§5.1 用它）；
+> 生产用 §3.1 的 compose 内置 sidecar，两者完全独立——不要把生产指向本机 5432，也不要把本地库搬去生产。
+
+**搭建（一次性，WSL Ubuntu 内）**
+```bash
+sudo mkdir -p /opt/pgsql && cd /opt/pgsql
+# docker-compose.yaml：单服务 relay-pg（image postgres:18，只发布 127.0.0.1:5432，数据在 ./data/）
+# .env：POSTGRES_PASSWORD=*** 强口令>（只存 WSL 侧，不进仓库/包）
+docker compose up -d && docker compose ps    # 等 healthy
+```
+**日常**
+- PG 管理一律 `docker exec relay-pg psql`（未装 apt psql）：`docker exec relay-pg psql -U postgres -At -c "SELECT 1"`
+- 库约定：`relay_main`（本机实例数据）/ `relay_pgtest`（PG 回归套件）/ `relay_e2e`（e2e 冒烟）
+- 备份：`docker exec relay-pg pg_dump -U postgres relay_main > /opt/backup/relay_main-$(date +%F).sql`（§5.2）
+**恢复**
+- WSL 休眠/重启后容器停：`wsl -d Ubuntu -- docker start relay-pg`
+- 5432 被占（其它发行版/实例的 PG）：`ss -ltnp | grep 5432` 定位 → 停占用方，或给 relay-pg 换发布端口（改后同步更新本地启动脚本的 DSN 端口）
+- 本地启动脚本（`start.bat`/`start-pg.bat`）**含真实 DSN，已 gitignore，严禁进仓库/包**；仓库与包内示例一律占位符
+
 ---
 
 ## 6. 主密钥管理（master.key）
@@ -335,6 +361,7 @@ docker compose build && docker compose up -d
 | 症状 | 第一步 | 备注 |
 | --- | --- | --- |
 | 启动报错 `无法连接 PostgreSQL…` / fail-fast | `docker start relay-pg`；核对 DSN/端口；`ss -ltn \| grep 5432` 查端口冲突 | 5432 被别的 PG（如其它 docker 实例）占了，relay-pg 起不来 |
+| 生产 sidecar 起不来 / 应用连不上 PG | `docker compose ps`（with-postgres 是否启用）；核对 .env 三行（backend/DSN/PASSWORD）且 DSN host=`postgres` | DSN 写 127.0.0.1 而 sidecar 只走 compose 内网；`RELAY_PG_PASSWORD` 与 DSN 口令不一致则 PG 起不来 |
 | 启动报错 `缺少主密钥`/拒启动 | 放回原 `config/master.key`（或设 `RELAY_KEY_SECRET`）再起 | S 彻底丢 → 走 §6 重封流程 |
 | PG 下「同邮箱重注册」500 | 升级到含 R200 的版本（v2.2.0 收口版） | R200 前 `PGConn` 游标对非 SELECT `fetchone` 抛错 |
 | 流式「攒成一坨」、首字慢 | 反代 `proxy_buffering off`（Nginx）/ `flush_interval -1`（Caddy） | 见 §4 |
@@ -347,4 +374,5 @@ docker compose build && docker compose up -d
 
 ---
 
-*变更：R201（2026-12-04）——合并 `DEPLOY.md` + `docs/pg-cutover-runbook.md` 为本手册，两文件删除。*
+*变更：R202（2026-12-04）——compose 内置 PG sidecar 编排（with-postgres）；本手册增 §3.1 sidecar 段、§5.4 WSL 本地验证 PG、§8 生产 PG 行。
+R201（2026-12-04）——合并 `DEPLOY.md` + `docs/pg-cutover-runbook.md` 为本手册，两文件删除。*

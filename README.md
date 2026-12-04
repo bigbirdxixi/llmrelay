@@ -454,27 +454,23 @@ RELAY_PG_DSN=postgresql://relay:<PG 密码>@127.0.0.1:5432/llmrelay
 - 回滚 = `RELAY_DB_BACKEND` 改回 sqlite 重启；注意迁移后 PG 里新写的数据不在 sqlite 里。
 - 设置页「运行信息」表可看当前 DB 后端/版本/迁移时间。
 
-### docker compose 挂 PG（示例）
+### docker compose 内置 PG sidecar（v2.2.0 起）
 
-```yaml
-services:
-  postgres:
-    image: postgres:16
-    environment:
-      POSTGRES_USER: relay
-      POSTGRES_PASSWORD: <PG 密码>
-      POSTGRES_DB: llmrelay
-    volumes: [pgdata:/var/lib/postgresql/data]
-    # 不暴露到宿主机；relay 容器走服务名直连
-  relay:
-    # ...（现有 image/ports/volumes 不变）...
-    environment:
-      RELAY_DB_BACKEND: postgres
-      RELAY_PG_DSN: postgresql://relay:<PG 密码>@postgres:5432/llmrelay
-    depends_on: [postgres]
-volumes:
-  pgdata:
+生产 `docker-compose.yaml` 已内置 `postgres` 服务（`--profile with-postgres` 启用，PG 不对外发布端口）：
+
+```bash
+# 1) .env（与 docker-compose.yaml 同目录）加三行：
+RELAY_DB_BACKEND=postgres
+# RELAY_PG_DSN=postgresql://relay:<PG 密码>@postgres:5432/llmrelay   # host=compose 服务名
+# RELAY_PG_PASSWORD=*** 强口令>
+
+# 2) 启动（应用等 PG healthy 再起；首启自动一次性迁移 SQLite 归档）：
+docker compose --profile with-postgres up -d
 ```
+
+- PG 数据在 `./pgdata/` bind mount（与 data/ 同目录）：备份 tar 时与 `config`/`data` 一起带上（`master.key` 仍排除）。
+- 已有 PG 实例（不用内置 sidecar）：`.env` 设 `RELAY_DB_BACKEND` / `RELAY_PG_DSN`（DSN 指自己的 PG，host 如 `127.0.0.1`）正常 `docker compose up -d` 即可。
+- 回滚 = `RELAY_DB_BACKEND` 改回 sqlite 重启（迁移后 PG 新写数据不回灌 sqlite）。
 
 > 切 PG **不等于**可以立刻多副本：key 冷却/健康等运行时状态仍在进程内存，
 > 单实例仍是唯一支持的部署形态（多实例立项另起：共享状态表 + 配置同步）。
