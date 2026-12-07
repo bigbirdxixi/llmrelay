@@ -5988,3 +5988,25 @@ def test_r203_email_link_base_path_and_override(client, monkeypatch):
     r = client.post("/api/auth/register",
                     json={"email": "r203c@test.local", "password": "r203-password"})
     assert captured["link"].startswith("https://relay.example.com/llmrelay/api/auth/verify-email?t=")
+
+
+# ---------------------------------------------------------------- R204 账号表跟随顶部账号视角筛选
+def test_r204_users_tab_follows_tenant_filter():
+    """v2.2.1 R204（用户报 bug：账号页筛选后仍显示全部租户账号）：
+
+    顶部账号视角选择器（S.tenant：单/多 id 收窄）在账号管理页生效——
+    renderUsers 按 tmSelectedIds() 过滤表行；缺省「只看我的数据」（""）与
+    「全部账号（汇总）」（"all"）保持全量列表（两态 tmSelectedIds 回 []）。
+    结构性断言（前端无独立测试框架，同 R202 体例）+ 隔离实例浏览器实测。
+    """
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    html = (root / "app" / "static" / "index.html").read_text(encoding="utf-8")
+    for anchor in (
+        "const sel = tmSelectedIds();",
+        "const shown = sel.length ? all.filter(u => sel.indexOf(String(u.id)) >= 0) : all;",
+        "const rows = shown.map(u => `<tr>",
+        "${shown.length ? `<table>",
+        "当前视角下没有账号",
+    ):
+        assert anchor in html, f"index.html 缺 R204 账号视角筛选接线 {anchor!r}"

@@ -10,6 +10,12 @@
 - 改动面：`app/auth.py`（新增 email_base_url）+ `app/config.py`（新增 get_mail_base_url）+ `app/admin.py`（4 处调用点：注册 / 确认成功页 / 重发 / 密码重置邮件）+ `.env.example`（RELAY_FORWARDED_ALLOW_IPS 显式成文）+ README 邮件节 / OPS §4 反代 + 回归测试
 - 回归测试 R203（test_r203_email_link_base_path_and_override，3 场景：缺省空 base_path 行为不变 / base_path 拼接 / mail.base_url 覆盖含尾斜杠归一）
 
+### 修复：账号表不跟随顶部「账号视角」筛选（R204，筛选后仍显示全部租户账号）
+- 根因：顶部账号视角选择器（S.tenant，「看数据」/多选收窄）只被数据类标签（概览/用量/日志/平台）消费；账号管理表恒取 /api/users 全量渲染，收窄视角后仍列全部账号（生产用户 2026-12-07 截图反馈）
+- 现语义：账号页在选了具体账号（单选/多选，S.tenant=id 或 "id1,id2"）时只列对应账号，副题变「N / M 个 · 视角 <标签>（顶部选『全部账号（汇总）』看全表）」；缺省「只看我的数据」（S.tenant=""）与「全部账号（汇总）」（S.tenant="all"）保持全量列表（行为不变）；视角筛空 → 说明性空态。视角切换经 refreshAll 重渲染活动标签，即时生效
+- 改动面：`app/static/index.html`（renderUsers 过滤 + 副题/空态文案，约 10 行；无后端改动）
+- 回归测试 R204（test_r204_users_tab_follows_tenant_filter：index.html 结构断言 5 锚点，同 R202 体例）+ 隔离实例浏览器实测（3 账号收窄 1 个 → 表 1 行 + 副题 1/3；切回「全部账号」→ 3 行）
+
 ## [2.2.0] - 2026-12-04
 
 ### 新增：PostgreSQL 双后端开关（R196，RELAY_DB_BACKEND=postgres + RELAY_PG_DSN）

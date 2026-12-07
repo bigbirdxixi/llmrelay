@@ -2683,7 +2683,12 @@ async function renderUsers(){
   const box = $("#tab-users");
   if(!S.user || S.user.role !== "admin"){ box.innerHTML = '<div class="empty">只有管理员能看这个页面</div>'; return; }
   const r = await api("/api/users");
-  const rows = (r.data || []).map(u => `<tr>
+  const all = r.data || [];
+  // R204：账号表跟随顶部「账号视角」筛选——选了具体账号（S.tenant=单/多 id）时只列对应账号；
+  // S.tenant=""（只看我的数据，缺省）与 "all"（全部账号）保持全量列表（tmSelectedIds 两态都回 []）
+  const sel = tmSelectedIds();
+  const shown = sel.length ? all.filter(u => sel.indexOf(String(u.id)) >= 0) : all;
+  const rows = shown.map(u => `<tr>
     <td class="mono">${esc(u.email)}${u.id === r.me ? ' <span class="pill">我</span>' : ""}</td>
     <td>${u.role === "admin" ? '<span class="pill warn">管理员</span>' : '<span class="pill">普通</span>'}</td>
     <td>${u.status === "active" ? '<span class="pill ok">正常</span>'
@@ -2702,15 +2707,18 @@ async function renderUsers(){
            <button class="btn sm danger" onclick="delUser(${u.id})">删除</button>`}
     </td>
   </tr>`).join("");
+  const sub = sel.length
+  ? `${shown.length} / ${all.length} 个 · 视角 ${tmLabel()}（顶部选「全部账号（汇总）」看全表）`
+  : `共 ${all.length} 个 · 每个账号的 key 和数据互相隔离`;
   box.innerHTML = `
-    <div class="panel">
-      <h2>账号 <small>共 ${(r.data||[]).length} 个 · 每个账号的 key 和数据互相隔离</small>
-        <span style="flex:1"></span>
-        <button class="btn primary sm" onclick="newUser()">+ 新建账号</button>
-      </h2>
-      ${(r.data||[]).length ? `<table><thead><tr><th>邮箱</th><th>角色</th><th>状态</th>
-        <th class="num">请求</th><th class="num">Tokens</th><th>最近登录</th><th class="num">操作</th>
-      </tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">还没有账号</div>'}
+  <div class="panel">
+  <h2>账号 <small>${sub}</small>
+    <span style="flex:1"></span>
+    <button class="btn primary sm" onclick="newUser()">+ 新建账号</button>
+  </h2>
+  ${shown.length ? `<table><thead><tr><th>邮箱</th><th>角色</th><th>状态</th>
+    <th class="num">请求</th><th class="num">Tokens</th><th>最近登录</th><th class="num">操作</th>
+  </tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">' + (sel.length ? "当前视角下没有账号（顶部选「全部账号（汇总）」可看全表）" : "还没有账号") + "</div>"}
       <div class="dim" style="font-size:12px;margin-top:10px;line-height:1.8">
         点「看数据」= 把顶部的数据视角切到该账号（概览/用量/日志/上游平台都跟着变）。
         新建账号时会自动生成一把该账号的 API Key；key 只有账号本人能复制（管理员也看不到明文）。
