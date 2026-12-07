@@ -1563,7 +1563,7 @@ async def auth_register(request: Request):
     body = await request.json() if await request.body() else {}
     store = request.app.state.store
     user = A.register(store, str(body.get("email") or ""), str(body.get("password") or ""))
-    base = str(request.base_url).rstrip("/")
+    base = A.email_base_url(request)  # R203：请求源 + base_path（或 mail.base_url 覆盖）
     out = {"ok": True, "user": A.public_user(user),
            "first_admin": user["role"] == "admin", "api_key": ""}
     if user["status"] == "pending":
@@ -1603,7 +1603,7 @@ async def auth_verify_email(request: Request):
         return HTMLResponse(html, status_code=status_code)
 
     if user and reason == "":
-        base = str(request.base_url).rstrip("/")
+        base = A.email_base_url(request)  # R203：确认成功页的控制台入口与邮件链接同基址
         if user["status"] == "pending":
             store.update_user(user["id"], status="active")
             if not store.list_api_keys(user["id"]):
@@ -1648,7 +1648,7 @@ async def auth_resend_verify(request: Request):
         return {"ok": True, "message": "今日重发次数已用完，请明天再试。"}
     store.set_meta(f"resend_last:{email}", str(now))
     store.set_meta(day_key, str(cnt + 1))
-    mail = A.send_verification_email(store, user, str(request.base_url).rstrip("/"))
+    mail = A.send_verification_email(store, user, A.email_base_url(request))
     note = "" if mail["mode"] == "smtp" or not mail["ok"] else "（当前为日志模式：确认链接已写入服务器日志 [mail/log]）"
     return {"ok": True, "message": f"确认邮件已发往 {email}{note}"}
 
@@ -1920,7 +1920,7 @@ async def reset_user_password(user_id: int, request: Request, _: None = Depends(
     store.update_user(user_id, pass_hash=A.hash_password(new_pw))
     store.delete_user_sessions(user_id)
     mail = M.send_password_reset_email(store, target["email"], new_pw,
-                                       str(request.base_url).rstrip("/"))
+                                       A.email_base_url(request))
     return {"ok": True, "user": A.public_user(target),
             "sent_via": mail["mode"], "mail_ok": mail["ok"], "mail_error": mail.get("error", "")}
 

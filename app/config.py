@@ -80,6 +80,16 @@ def set_base_path(value: str) -> str:
 def base_path_env_locked() -> bool:
     return bool((os.getenv("RELAY_BASE_PATH") or "").strip())
 
+
+def get_mail_base_url() -> str:
+    """邮件链接的公网基址（v2.2.1 R203）：settings.json 的 `mail.base_url`，缺省空。
+
+    设置后所有邮件链接（邮箱确认 / 密码重置 / 控制台地址）基址以它为准（去尾斜杠），
+    覆盖「请求源 + base_path」推导——公网域名与请求 Host 不一致（内网 Host、https 公网等）时用。
+    每次发信实时读取（热生效，不用重启）。"""
+    mail = _read_settings().get("mail") or {}
+    return str(mail.get("base_url") or "").strip()
+
 # ---- 生产部署 ----
 # 直接 HTTPS（不挂在反向代理后面时用；挂反代时留空，由反代终结 TLS）
 SSL_CERTFILE = os.getenv("RELAY_SSL_CERTFILE", "").strip()

@@ -273,6 +273,20 @@ def build_email_link(store, user: dict, base_url: str) -> str:
     return f"{base_url.rstrip('/')}/api/auth/verify-email?t={make_email_token(get_email_secret(store), user)}"
 
 
+def email_base_url(request: Request) -> str:
+    """邮件链接基址（v2.2.1 R203）：settings.json `mail.base_url` 显式公网地址优先；
+    否则「请求源 + base_path」——request.base_url 只有 scheme://host/，不带反向代理
+    子路径前缀，必须补 get_base_path()，否则确认链接落域名根被 catch-all 吞掉（502/404）。
+
+    scheme 跟随 X-Forwarded-Proto：run.py 已开 uvicorn proxy headers，
+    受信代理源 IP 由 RELAY_FORWARDED_ALLOW_IPS 控制（缺省 127.0.0.1）。"""
+    from app import config
+    override = config.get_mail_base_url()
+    if override:
+        return override.rstrip("/")
+    return str(request.base_url).rstrip("/") + config.get_base_path()
+
+
 def check_email_token(store, token: str) -> tuple[dict | None, str]:
     """校验确认链接的 t。返回 (user, reason)：reason="" 表示通过。
 

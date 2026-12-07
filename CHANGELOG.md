@@ -4,6 +4,12 @@
 
 ## [2.2.1] - 2026-12-07
 
+### 修复：邮件确认链接缺反向代理子路径前缀（R203，base_path 拼接 + mail.base_url 覆盖）
+- 动机：生产事故（2026-12-07）：新租户点邮件确认链接 → Cloudflare 502。根因是链接基址取 `request.base_url`（只有 scheme://host/），不带 `base_path`（/llmrelay）——落域名根被 nginx catch-all（`location /`）吞掉；租户手动补前缀后重试成功。全程应用层无异常，属链接生成缺陷
+- 现语义：所有邮件链接（确认 / 密码重置 / 控制台地址）基址 = `请求源 + base_path`（子路径前缀自动拼接，反代子目录部署零配置）；可选 `config/settings.json` 的 `mail.base_url` 显式覆盖公网基址（热生效，不用重启；公网域名 vs 内网 Host、https vs http 场景用）；链接 scheme 跟随 `X-Forwarded-Proto`（run.py 已开 uvicorn proxy headers，受信源 IP 由 `RELAY_FORWARDED_ALLOW_IPS` 控制，缺省 127.0.0.1）
+- 改动面：`app/auth.py`（新增 email_base_url）+ `app/config.py`（新增 get_mail_base_url）+ `app/admin.py`（4 处调用点：注册 / 确认成功页 / 重发 / 密码重置邮件）+ `.env.example`（RELAY_FORWARDED_ALLOW_IPS 显式成文）+ README 邮件节 / OPS §4 反代 + 回归测试
+- 回归测试 R203（test_r203_email_link_base_path_and_override，3 场景：缺省空 base_path 行为不变 / base_path 拼接 / mail.base_url 覆盖含尾斜杠归一）
+
 ## [2.2.0] - 2026-12-04
 
 ### 新增：PostgreSQL 双后端开关（R196，RELAY_DB_BACKEND=postgres + RELAY_PG_DSN）

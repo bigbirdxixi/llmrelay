@@ -195,6 +195,12 @@ location / {
 `RELAY_BASE_PATH=/llmrelay`（设了环境变量控制台该项被锁定）/ 控制台「设置 → 访问路径」/ 改 `config/settings.json`。
 保存立即生效不用重启；前端自动推前缀。
 
+**邮件确认链接（v2.2.1 R203）**：确认链接基址 = `请求源 + base_path`（子路径前缀自动
+拼接，反代场景零配置）；公网地址与请求 `Host` 不一致（公网域名 vs 内网 Host、https vs http）
+时，`config/settings.json` 设 `mail.base_url` 显式覆盖（热生效）。链接 scheme 跟随
+`X-Forwarded-Proto`：`RELAY_FORWARDED_ALLOW_IPS` 设成反代源 IP（docker 网络=反代容器 IP；
+缺省只信 127.0.0.1）后，https 公网下链接即 https。
+
 **其他方式**：
 - Cloudflare Tunnel / 内网穿透：`cloudflared tunnel --url http://127.0.0.1:8800`，本地零改动
 - 网关自跑 HTTPS（不挂反代）：`RELAY_SSL_CERTFILE/KEYFILE + RELAY_HOST=0.0.0.0 RELAY_PORT=443`

@@ -5947,3 +5947,44 @@ def test_r202_compose_pg_sidecar():
         assert anchor in text, f"docker-compose.yaml 缺 {anchor!r}"
     env = (root / ".env.example").read_text(encoding="utf-8")
     assert "RELAY_PG_PASSWORD" in env
+
+
+# ---------------------------------------------------------------- R203 邮件链接基址：base_path 拼接 + mail.base_url 覆盖
+def test_r203_email_link_base_path_and_override(client, monkeypatch):
+    """v2.2.1 R203（生产反转子路径 502 根因场景）：
+
+    邮箱确认链接基址 = 请求源 + base_path（request.base_url 只有 scheme://host/，
+    子路径前缀必须补 base_path，否则落域名根被 catch-all 吞）；
+    settings.json `mail.base_url` 显式公网地址优先（去尾斜杠、热生效）。
+    """
+    import app.mailer as _M
+    import app.config as _C
+
+    captured = {}
+
+    def _cap(store, to_email, link, *a, **k):
+        captured["link"] = link
+        return {"mode": "log", "ok": True, "error": ""}
+
+    monkeypatch.setattr(_M, "send_verification_email", _cap)
+    monkeypatch.setattr(_C, "get_mail_base_url", lambda: "")
+
+    # 1) base_path 缺省（空）：链接以请求源为基址（行为不变，向后兼容）
+    r = client.post("/api/auth/register",
+                    json={"email": "r203a@test.local", "password": "r203-password"})
+    assert r.status_code == 200, r.text
+    assert r.json().get("pending") is True
+    assert captured["link"].startswith("http://testserver/api/auth/verify-email?t=")
+
+    # 2) base_path=/llmrelay（反转子目录部署）：链接必须拼上子路径前缀
+    monkeypatch.setattr(_C, "get_base_path", lambda: "/llmrelay")
+    r = client.post("/api/auth/register",
+                    json={"email": "r203b@test.local", "password": "r203-password"})
+    assert r.json().get("pending") is True
+    assert captured["link"].startswith("http://testserver/llmrelay/api/auth/verify-email?t=")
+
+    # 3) mail.base_url 显式覆盖（含尾斜杠也归一）：优先于「请求源 + base_path」
+    monkeypatch.setattr(_C, "get_mail_base_url", lambda: "https://relay.example.com/llmrelay/")
+    r = client.post("/api/auth/register",
+                    json={"email": "r203c@test.local", "password": "r203-password"})
+    assert captured["link"].startswith("https://relay.example.com/llmrelay/api/auth/verify-email?t=")

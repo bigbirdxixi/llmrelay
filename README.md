@@ -284,7 +284,12 @@ ANTHROPIC_AUTH_TOKEN=«redacted:sk-…»
 | `RELAY_SMTP_USER` / `RELAY_SMTP_PASS` | SMTP 账号密码 / 授权码（可选） |
 | `RELAY_SMTP_FROM` | 发件人（可选） |
 
-> 确认链接的域名取请求的 `Host`（`base_url`），反代场景下就是公网地址，无需额外配置。
+> 确认链接基址 = `请求源 (Host) + base_path`（v2.2.1 R203：子路径前缀自动拼接，
+> 反代场景下就是公网地址，无需额外配置）；公网地址与请求 `Host` 不一致时
+> （公网域名 vs 内网 Host、https vs http），可在 `config/settings.json` 设 `mail.base_url`
+> 显式覆盖（热生效，不用重启）。链接 scheme 跟随 `X-Forwarded-Proto`：反代加
+> `proxy_set_header X-Forwarded-Proto $scheme;` 并把 `RELAY_FORWARDED_ALLOW_IPS`
+> 设为反代源 IP，即跟随公网 https。
 > 注意：**用什么地址注册，链接里就是什么域名**——本机 `localhost:8800` 注册得到的
 > 链接只有本机能打开（手机 / 网页邮箱客户端点开会走它们的外链保护网关而失败，
 > 属正常现象）；想让手机直接可点，请通过公网地址（域名 / 反代）注册。
