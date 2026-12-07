@@ -2,6 +2,8 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/)，版本号用 SemVer。
 
+## [2.2.1] - 2026-12-07
+
 ## [2.2.0] - 2026-12-04
 
 ### 新增：PostgreSQL 双后端开关（R196，RELAY_DB_BACKEND=postgres + RELAY_PG_DSN）
