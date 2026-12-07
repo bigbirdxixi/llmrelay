@@ -295,7 +295,7 @@ wsl -d Ubuntu -- docker start relay-pg
 ```bash
 sudo mkdir -p /opt/pgsql && cd /opt/pgsql
 # docker-compose.yaml：单服务 relay-pg（image postgres:18，只发布 127.0.0.1:5432，数据在 ./data/）
-# .env：POSTGRES_PASSWORD=*** 强口令>（只存 WSL 侧，不进仓库/包）
+# .env：POSTGRES_PASSWORD=<强口令>（只存 WSL 侧，不进仓库/包）
 docker compose up -d && docker compose ps    # 等 healthy
 ```
 **日常**
