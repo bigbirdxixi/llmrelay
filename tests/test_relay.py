@@ -6248,3 +6248,78 @@ def test_r207_aggregate_entry_price_follow(client, hdr, upstream_port):
         client.delete("/api/aggregates/r207-agg", headers=hdr)
         client.delete("/api/aggregates/r207-free", headers=hdr)
         client.delete("/api/providers/fakex401", headers=hdr)
+
+
+# ---------------------------------------------------------------- R208 租户视角组合索引
+def test_r208_tenant_composite_index():
+    """v2.2.2 R208：租户视角收窄（WHERE dkey_id IN (…) AND ts 范围）组合索引 idx_req_dkey_ts——
+    sqlite/PG 两侧同建（sqlite 在 _migrate 启动幂等补建；PG 在 pg_base_ddl 新建 DDL + _migrate
+    存量库补建，PG 活体断言在 opt-in 套件 test_db_postgres）。hermetic 侧验：共享测试库上索引
+    列序 + EXPLAIN 收窄查询走组合索引 + 结构锚点（db.py 两处 DDL）。"""
+    from pathlib import Path
+    from app.main import store
+
+    # 1) sqlite 侧索引存在且列序 = (dkey_id, ts)
+    cols = [r[2] for r in store._conn.execute("PRAGMA index_info('idx_req_dkey_ts')").fetchall()]
+    assert cols == ["dkey_id", "ts"], f"组合索引列序不对：{cols}"
+
+    # 2) 收窄查询走组合索引（EXPLAIN QUERY PLAN 实测）
+    plan = " | ".join(str(r[3]) for r in store._conn.execute(
+        "EXPLAIN QUERY PLAN SELECT * FROM requests WHERE dkey_id = 1 AND ts >= '2026-01-01'").fetchall())
+    assert "idx_req_dkey_ts" in plan, f"收窄查询未走组合索引：{plan}"
+
+    # 3) 结构锚点：PG 侧 DDL 两处（pg_base_ddl 列表 + _migrate 补建）同建
+    db_src = (Path(__file__).resolve().parent.parent / "app" / "db.py").read_text(encoding="utf-8")
+    assert db_src.count("idx_req_dkey_ts ON requests (dkey_id, ts)") >= 2, "db.py 缺 PG 侧组合索引 DDL"
+
+
+# ---------------------------------------------------------------- R209 /api/health 运行容量指标
+def test_r209_health_runtime_metrics(client, hdr):
+    """v2.2.2 R209：/api/health 增 runtime 容量块——uptime（config.STARTED_AT 基准）、在途中转请求
+    数（Gateway.inflight_guard 计数，单条+聚合同池）、httpx 池容量（POOL_MAIN/POOL_PROXY 常量）、
+    requests 行数 / 会话数 / 日志保留期（与 R205 联动）。OPS §2 容量评估量化依据。
+
+    行为：runtime 字段齐全 + 在途数读活计数器（置位回显再还原）+ requests_rows 与存储层一致 +
+    一次真实中转后在途归零；结构：admin.py runtime 块 + gateway inflight_guard 包裹两入口。"""
+    from pathlib import Path
+    from app.main import gw, store
+    import app.config as C
+
+    # 1) 字段齐全
+    r = client.get("/api/health", headers=hdr)
+    assert r.status_code == 200, r.text
+    rt = r.json()["runtime"]
+    for k in ("uptime_s", "in_flight", "pools", "requests_rows", "sessions", "log_retention_days"):
+        assert k in rt, f"runtime 缺字段 {k}"
+    assert rt["uptime_s"] >= 0
+    # 池容量回显须与 gateway 常量一致（admin 引用同一常量，防漂移）
+    from app import gateway as G
+    assert rt["pools"]["main"] == G.POOL_MAIN and rt["pools"]["proxy_per_platform"] == G.POOL_PROXY
+    assert rt["requests_rows"] == store.count_requests(), "requests_rows 与存储层一致"
+    assert rt["log_retention_days"] == C.get_log_retention_days(), "保留期与 R205 配置联动"
+
+    # 2) 在途数读活计数器：置位 → /health 回显 → 还原（同一 gw 实例，main 与 admin 共享）
+    saved = gw._in_flight
+    gw._in_flight = saved + 3
+    try:
+        assert client.get("/api/health", headers=hdr).json()["runtime"]["in_flight"] == saved + 3, \
+            "in_flight 应读 Gateway 活计数器"
+    finally:
+        gw._in_flight = saved
+
+    # 3) 真实中转一次（failover 无关）：请求前后在途归零、假上游收到请求
+    from tests import fake_upstream
+    fake_upstream.RECEIVED.clear()
+    r = client.post("/v1/chat/completions", headers=hdr, json={
+        "model": "fake/gpt-cheap", "stream": False,
+        "messages": [{"role": "user", "content": "r209"}]})
+    assert r.status_code == 200, r.text
+    assert any(x["path"] == "/v1/chat/completions" for x in fake_upstream.RECEIVED), "假上游应收到"
+    assert gw._in_flight == saved, "完成后在途计数须归零"
+
+    # 4) 结构锚点：两入口都有在途包裹（单条 relay + 聚合 relay_aggregate）
+    root = Path(__file__).resolve().parent.parent
+    gw_src = (root / "app" / "gateway.py").read_text(encoding="utf-8")
+    for anchor in ("inflight_guard", "async def relay_aggregate", "async def _relay_impl",
+                   "async def _relay_aggregate_impl"):
+        assert anchor in gw_src, f"gateway.py 缺 R209 锚点 {anchor!r}"

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from contextlib import asynccontextmanager
 import json
 import logging
 import re
@@ -171,18 +172,33 @@ def _classify_http_error(exc: httpx.HTTPError) -> tuple[int, bytes]:
     return 502, f"连接上游失败（{type(exc).__name__}）: {detail}".encode()
 
 
+# v2.2.2 R209：httpx 连接池容量（/api/health 运行容量指标回显；改容量改这里）
+POOL_MAIN = {"max_connections": 200, "max_keepalive_connections": 50}      # 主池（直连）
+POOL_PROXY = {"max_connections": 50, "max_keepalive_connections": 20}     # 平台专用代理池（每平台一个）
+
+
 class Gateway:
     def __init__(self, tenants, store: Store):
         self.tenants = tenants
         self.store = store
         self.client: httpx.AsyncClient | None = None
         self._proxy_clients: dict[str, httpx.AsyncClient] = {}   # 平台专用代理 -> 独立 client
+        self._in_flight = 0     # v2.2.2 R209：在途中转请求计数（单条 relay + 聚合 relay_aggregate 同池）
+
+    # ---------------- 在途计数（v2.2.2 R209：/api/health 运行容量指标） ----------------
+    @asynccontextmanager
+    async def inflight_guard(self):
+        self._in_flight += 1
+        try:
+            yield
+        finally:
+            self._in_flight -= 1
 
     # ---------------- 生命周期 ----------------
     async def startup(self) -> None:
         self.client = httpx.AsyncClient(
             timeout=httpx.Timeout(600.0, connect=CONNECT_TIMEOUT_S),
-            limits=httpx.Limits(max_connections=200, max_keepalive_connections=50),
+            limits=httpx.Limits(**POOL_MAIN),
             follow_redirects=True,
             trust_env=True,
         )
@@ -212,7 +228,7 @@ class Gateway:
             # 并发首次创建可能重复建一两个，多出来的实例在 shutdown 一并关闭，无害
             cli = httpx.AsyncClient(
                 timeout=httpx.Timeout(600.0, connect=CONNECT_TIMEOUT_S),
-                limits=httpx.Limits(max_connections=50, max_keepalive_connections=20),
+                limits=httpx.Limits(**POOL_PROXY),
                 follow_redirects=True,
                 trust_env=True,
                 proxy=proxy,
@@ -382,6 +398,20 @@ class Gateway:
                               est_prompt: int, client_ip: str = "",
                               user_id: int | None = None, client: str = "",
                               dkey_id: int | None = None):
+        """v2.2.2 R209：在途计数包裹（容量指标）——实现见 _relay_aggregate_impl。"""
+        async with self.inflight_guard():
+            return await self._relay_aggregate_impl(
+                in_fmt=in_fmt, kind=kind, body=body, agg_name=agg_name,
+                client_model=client_model, request_id=request_id, started_at=started_at,
+                stream=stream, est_prompt=est_prompt, client_ip=client_ip,
+                user_id=user_id, client=client, dkey_id=dkey_id)
+
+    async def _relay_aggregate_impl(self, *, in_fmt: str, kind: str, body: dict,
+                              agg_name: str, client_model: str,
+                              request_id: str, started_at: float, stream: bool,
+                              est_prompt: int, client_ip: str = "",
+                              user_id: int | None = None, client: str = "",
+                              dkey_id: int | None = None):
         """聚合模型转发：在配置的多个「平台/模型」条目之间轮询 + 失败冷却自动切换
         （和多 key 轮换同一套语义：可重试错误冷却该条目 60s 并换下一个，
         不可重试错误直接返回）。"""
@@ -463,6 +493,33 @@ class Gateway:
 
     # ---------------- 主流程 ----------------
     async def relay(
+        self,
+        *,
+        in_fmt: str,
+        kind: str,
+        body: dict,
+        upstream: Upstream,
+        up_model: str,
+        client_model: str,
+        request_id: str,
+        started_at: float,
+        stream: bool,
+        est_prompt: int,
+        client_ip: str = "",
+        user_id: int | None = None,
+        client: str = "",
+        dkey_id: int | None = None,
+        propagate_upstream_error: bool = False,
+    ):
+        """v2.2.2 R209：在途计数包裹（容量指标）——实现见 _relay_impl。"""
+        async with self.inflight_guard():
+            return await self._relay_impl(
+                in_fmt=in_fmt, kind=kind, body=body, upstream=upstream, up_model=up_model,
+                client_model=client_model, request_id=request_id, started_at=started_at,
+                stream=stream, est_prompt=est_prompt, client_ip=client_ip, user_id=user_id,
+                client=client, dkey_id=dkey_id, propagate_upstream_error=propagate_upstream_error)
+
+    async def _relay_impl(
         self,
         *,
         in_fmt: str,

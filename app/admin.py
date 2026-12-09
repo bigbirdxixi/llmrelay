@@ -20,7 +20,7 @@ from . import config
 from . import geoip as G
 from . import mailer as M
 from . import pricing as P
-from .gateway import UpstreamError
+from .gateway import POOL_MAIN, POOL_PROXY, UpstreamError
 from .registry import Registry, Upstream, fetch_models
 
 router = APIRouter(prefix="/api")
@@ -1993,10 +1993,22 @@ async def delete_user(user_id: int, request: Request, _: None = Depends(auth)):
 @router.get("/health")
 async def api_health(request: Request, _: None = Depends(auth)):
     reg = _reg(request)
+    gw = request.app.state.gw
+    store = request.app.state.store
+    now_s = time.time()
     return {"ok": True, "providers": [{"platform": u.platform, "enabled": u.enabled,
                                        "keys": len(u.api_keys), "models": len(u.models),
                                        "type": u.type} for u in reg.upstreams],
-            "key_status": reg.key_status()}
+            "key_status": reg.key_status(),
+            # v2.2.2 R209 运行容量指标：OPS §2 容量评估量化依据（在途/连接池容量/日志与体量大头）
+            "runtime": {
+                "uptime_s": int(now_s - config.STARTED_AT),
+                "in_flight": gw._in_flight,
+                "pools": {"main": POOL_MAIN, "proxy_per_platform": POOL_PROXY},
+                "requests_rows": store.count_requests(),
+                "sessions": store.count_sessions(),
+                "log_retention_days": config.get_log_retention_days(),
+            }}
 
 
 # ---------------------------------------------------------------- 网页模型会话

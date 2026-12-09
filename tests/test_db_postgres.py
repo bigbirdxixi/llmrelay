@@ -239,3 +239,12 @@ def test_pg_open_store_migration_gate(tmp_path, monkeypatch):
     store = db.open_store(arch2)
     assert store.count_users() == 1                            # 只有 PG 里那个
     store.close()
+
+@requires_pg
+def test_r208_pg_tenant_composite_index(pg_store):
+    """v2.2.2 R208：PG 侧同建租户视角组合索引（pg_base_ddl 新建 + _migrate 存量补建，幂等）。"""
+    r = pg_store._conn.execute(
+        "SELECT indexdef FROM pg_indexes WHERE tablename = 'requests' AND indexname = 'idx_req_dkey_ts'"
+    ).fetchone()
+    assert r is not None, "PG 缺 idx_req_dkey_ts 组合索引"
+    assert "dkey_id" in r[0] and "ts" in r[0], f"索引定义不对：{r[0]}"

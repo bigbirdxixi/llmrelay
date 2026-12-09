@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -23,6 +24,9 @@ for _d in (CONFIG_DIR, DATA_DIR):
 
 HOST = os.getenv("RELAY_HOST", "127.0.0.1")
 PORT = int(os.getenv("RELAY_PORT", "8800"))
+
+# v2.2.2 R209：进程启动时刻（/api/health 运行容量指标的 uptime 基准；config 全进程加载一次）
+STARTED_AT = time.time()
 
 # 上游请求的默认超时（秒）：connect 短、read 长（流式可能很久没有新 token）
 CONNECT_TIMEOUT_S = float(os.getenv("RELAY_CONNECT_TIMEOUT", "20"))

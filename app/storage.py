@@ -58,6 +58,8 @@ CREATE TABLE IF NOT EXISTS requests (
 );
 CREATE INDEX IF NOT EXISTS idx_req_ts ON requests (ts);
 CREATE INDEX IF NOT EXISTS idx_req_plat ON requests (platform, model);
+-- v2.2.2 R208：租户视角收窄（dkey_id IN (…) + ts 范围）组合索引；
+-- 注：requests.dkey_id 列本身由 _migrate() 的 ALTER 补建（老库），索引在列齐后幂等补建
 
 -- ---------- 多账号 ----------
 CREATE TABLE IF NOT EXISTS users (
@@ -163,6 +165,9 @@ class Store:
         self._conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_key_mac ON api_keys (key_mac)")
         # dkey_id 是 COLUMNS 迁移出来的列（建表语句没有）→ 索引也必须在列齐后建（v2.1.0：key 消费/余额查询）
         self._conn.execute("CREATE INDEX IF NOT EXISTS idx_req_dkey ON requests (dkey_id)")
+        # v2.2.2 R208：租户视角收窄（WHERE dkey_id IN (…) AND ts 范围）组合索引——
+        # 旧库/新库都在启动迁移时幂等补建（老库缺列前 idx_req_dkey 建不了的问题同款处理）
+        self._conn.execute("CREATE INDEX IF NOT EXISTS idx_req_dkey_ts ON requests (dkey_id, ts)")
 
     # ---------- 写入 ----------
     def record(self, **kw) -> None:
@@ -1261,6 +1266,18 @@ class Store:
             cur = self._conn.execute("DELETE FROM sessions WHERE expires_at <= ?", (self._now(),))
             self._conn.commit()
             return cur.rowcount
+
+    def count_requests(self) -> int:
+        """v2.2.2 R209：请求日志总行数（/api/health 运行容量指标；sqlite 走索引 O(1)，PG 统计）。"""
+        with self._lock:
+            r = self._conn.execute("SELECT COUNT(*) FROM requests").fetchone()
+            return int(r[0])
+
+    def count_sessions(self) -> int:
+        """v2.2.2 R209：当前会话总数（/api/health 运行容量指标）。"""
+        with self._lock:
+            r = self._conn.execute("SELECT COUNT(*) FROM sessions").fetchone()
+            return int(r[0])
 
     def prune_old_requests(self, cutoff_ts: str, batch: int = 5000) -> int:
         """v2.2.2 R205：数据生命周期——批量删除 ts 早于 cutoff_ts 的请求日志行。

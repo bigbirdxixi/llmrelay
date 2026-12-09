@@ -22,6 +22,18 @@
 - 改动面：`app/registry.py`（agg_entry_prices 加载/持久化/set_aggregate_entry_prices/aggregate_entry_price/aggregate_info price 行/prune 与删除清理）+ `app/gateway.py`（record 计费查价 2 行）+ `app/admin.py`（/api/aggregates 校验 + 回显）+ `app/static/index.html`（聚合编辑跟价面板 + 面板标记 + 保存载荷）
 - 回归测试 R207（test_r207_aggregate_entry_price_follow：x401 平台 401 首条 failover 到 anthropic 条目记账 = 内联价 0.022 元（分项 0.012/0.01 一致）、无内联价同构聚合免费对照、GET 回显 price、400 三场景（键不在条目/负价/非对象）、finally 清测试平台与聚合）
 
+### 性能：租户视角收窄组合索引（R208，idx_req_dkey_ts，sqlite/PG 双侧同建）
+- 动机：多租户视角筛选/费用分项走 `WHERE dkey_id IN (…) AND ts 范围`，旧索引只有 (ts) 与 (dkey_id) 单列——收窄查询全 ts 范围扫后逐行过滤，随数据量线性变慢（R205 保留期落地后基数可控，索引该补）
+- 现语义：新增 `idx_req_dkey_ts ON requests (dkey_id, ts)`：sqlite 在启动迁移幂等补建（老库/新库都覆盖，同 idx_req_dkey 体例）、PG 在 `pg_base_ddl`（新建库 DDL）+ `PGStore._migrate`（存量库补建）两处同建；全租户路径（不带 dkey 条件）行为不变（仍走 idx_req_ts）
+- 改动面：`app/storage.py`（_migrate 一行 DDL）+ `app/db.py`（pg_base_ddl 列表 + _migrate 各一行）
+- 回归测试 R208（test_r208_tenant_composite_index：PRAGMA 列序 = (dkey_id, ts)、EXPLAIN QUERY PLAN 收窄查询实测走组合索引、db.py 两处 DDL 结构锚点；PG 活体断言 test_r208_pg_tenant_composite_index 在 opt-in 套件）
+
+### 新增：/api/health 运行容量指标（R209，uptime/在途/连接池/表体量/保留期）
+- 动机：OPS §2 容量建议（何时该加机器/加保留期）全靠人工看，缺量化依据
+- 现语义：`/api/health` 增 `runtime` 块：`uptime_s`（config.STARTED_AT 基准）/ `in_flight`（Gateway 活计数器：`inflight_guard` 包裹 `relay`/`relay_aggregate` 两入口，单条+聚合同池，完成/异常必归零）/ `pools`（httpx 池容量常量 POOL_MAIN 200·50 与 POOL_PROXY 50·20，从 gateway 常量回显防漂移）/ `requests_rows` + `sessions`（存储层 COUNT）/ `log_retention_days`（与 R205 配置联动，未配保留期时该字段提示容量大头在哪）。健康端点只读，零写副作用
+- 改动面：`app/gateway.py`（POOL 常量 + inflight_guard + relay/relay_aggregate 入口包裹，实现体改名 _relay_impl/_relay_aggregate_impl）+ `app/config.py`（STARTED_AT）+ `app/storage.py`（count_requests/count_sessions）+ `app/admin.py`（/api/health runtime 块）
+- 回归测试 R209（test_r209_health_runtime_metrics：runtime 六字段齐全、池容量与 gateway 常量一致、requests_rows 与存储层一致、在途数读活计数器（置位回显再还原）、真实中转一次后在途归零 + 假上游收到、gateway 两入口包裹结构锚点）
+
 ## [2.2.1] - 2026-12-07
 
 ### 修复：邮件确认链接缺反向代理子路径前缀（R203，base_path 拼接 + mail.base_url 覆盖）
