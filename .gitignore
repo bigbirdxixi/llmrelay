@@ -30,3 +30,6 @@ nul
 .brv/
 config/master.key
 .local8800.pid
+
+# 门禁重定向落盘的工作产物，勿入库
+.gate_*.txt
