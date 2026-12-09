@@ -6269,14 +6269,24 @@ def test_r208_tenant_composite_index():
     from pathlib import Path
     from app.main import store
 
-    # 1) sqlite 侧索引存在且列序 = (dkey_id, ts)
-    cols = [r[2] for r in store._conn.execute("PRAGMA index_info('idx_req_dkey_ts')").fetchall()]
-    assert cols == ["dkey_id", "ts"], f"组合索引列序不对：{cols}"
-
-    # 2) 收窄查询走组合索引（EXPLAIN QUERY PLAN 实测）
-    plan = " | ".join(str(r[3]) for r in store._conn.execute(
-        "EXPLAIN QUERY PLAN SELECT * FROM requests WHERE dkey_id = 1 AND ts >= '2026-01-01'").fetchall())
-    assert "idx_req_dkey_ts" in plan, f"收窄查询未走组合索引：{plan}"
+    backend = getattr(store, "backend", "sqlite")
+    if backend == "postgres":
+        # PG 侧：pg_indexes 断言组合索引存在（PRAGMA/EXPLAIN QUERY PLAN 是 sqlite 专属语法）
+        rows = store._conn.execute(
+            "SELECT indexdef FROM pg_indexes WHERE tablename = 'requests' "
+            "AND indexname = 'idx_req_dkey_ts'").fetchall()
+        assert rows, "PG 缺 idx_req_dkey_ts 组合索引"
+        assert "dkey_id" in str(rows[0][0]) and "ts" in str(rows[0][0]), \
+            f"PG 索引定义不对：{rows[0][0]}"
+    else:
+        # 1) sqlite 侧索引存在且列序 = (dkey_id, ts)
+        cols = [r[2] for r in store._conn.execute("PRAGMA index_info('idx_req_dkey_ts')").fetchall()]
+        assert cols == ["dkey_id", "ts"], f"组合索引列序不对：{cols}"
+        # 2) 收窄查询走组合索引（EXPLAIN QUERY PLAN 实测）
+        plan = " | ".join(str(r[3]) for r in store._conn.execute(
+            "EXPLAIN QUERY PLAN SELECT * FROM requests WHERE dkey_id = 1 AND ts >= '2026-01-01'"
+        ).fetchall())
+        assert "idx_req_dkey_ts" in plan, f"收窄查询未走组合索引：{plan}"
 
     # 3) 结构锚点：PG 侧 DDL 两处（pg_base_ddl 列表 + _migrate 补建）同建
     db_src = (Path(__file__).resolve().parent.parent / "app" / "db.py").read_text(encoding="utf-8")
