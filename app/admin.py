@@ -340,25 +340,8 @@ async def save_aggregate(request: Request, _: None = Depends(auth)):
     bad = [e for e in entries if not reg.entry_fresh(e)]
     if bad:
         raise HTTPException(400, f"这些条目未指向当前登记的上游模型（平台停用/未登记该模型/平台已删，v2.0.1 起严格校验）：{', '.join(bad)}")
-    # v2.2.2 R207 动态跟价（opt-in）：条目内联价 entry_prices = {「平台/模型」: {价格字段}}；
-    # 缺省不带/空 = 不跟价（今天行为：平台规则绑定/免费）。键必须是本聚合条目，价格逐条校验
-    entry_prices_raw = data.get("entry_prices")
-    entry_prices: dict[str, dict] = {}
-    if entry_prices_raw:
-        if not isinstance(entry_prices_raw, dict):
-            raise HTTPException(400, "entry_prices 必须是对象：{\"平台/模型\": {request_fee/input_per_1k/...}}")
-        valid_refs = set(entries)
-        for ref, row in entry_prices_raw.items():
-            ref = str(ref).strip()
-            if ref not in valid_refs:
-                raise HTTPException(400, f"entry_prices 的键 {ref!r} 不在条目清单里")
-            try:
-                entry_prices.update(P.parse_pricing({ref: row}))   # 全零条目自动剥离 = 该条不跟价
-            except ValueError as e:
-                raise HTTPException(400, str(e))
     reg.upsert_aggregate(name, entries)
-    reg.set_aggregate_entry_prices(name, entry_prices or None)
-    return {"name": name, "entries": entries, "entry_prices": entry_prices}
+    return {"name": name, "entries": entries}
 
 
 @router.delete("/aggregates/{name}")
