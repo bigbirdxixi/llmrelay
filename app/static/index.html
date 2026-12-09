@@ -1375,6 +1375,22 @@ async function editProvider(platform){
   renderKeyRows();   // v2.1.3 R193：渲染逐 key 行（key + 权重输入 + 最近状态 + 删除）
 }
 
+// v2.2.2 R210：key 状态徽章——每个脱敏 key 后直显健康快照（数据源 = /api/providers 行 key_status，
+// registry 分级冷却：cooling=冷却中回显剩余时长与失败分类；不冷却=正常，带最近失败提示）
+function keyStatusBadge(st){
+  const small = ' style="font-size:10px;padding:0 7px"';
+  if(!st || !st.cooling)
+    return `<span class="pill ok"${small} title="${st && st.last_status ? "最近失败 " + st.last_status + "，已恢复" : "无活动冷却"}">正常</span>`;
+  const t = st.cooldown_left_s < 60 ? st.cooldown_left_s + " 秒" : Math.ceil(st.cooldown_left_s / 60) + " 分钟";
+  let cls = "warn", txt;
+  if(st.last_status === 401 || st.last_status === 403){ cls = "err"; txt = "失效"; }
+  else if(st.last_status === 429) txt = "限流";
+  else if(st.last_status === -1) txt = "连接失败";
+  else if(st.last_status >= 500) txt = "上游 5xx";
+  else txt = "上次 " + st.last_status;
+  return `<span class="pill ${cls}"${small} title="分级冷却快照（registry key 轮换健康）">${txt} · 剩 ${t}</span>`;
+}
+
 async function renderProviders(){
   const box = $("#tab-providers");
   const all = isMultiTenant();
@@ -1383,7 +1399,10 @@ async function renderProviders(){
   const agData = await api("/api/aggregates");
   S.aggregates = agData.data || [];
   const rows = S.providers.map(p => {
-    const keys = (p.api_keys || []).join("<br>") || '<span class="dim">网页登录</span>';
+    // v2.2.2 R210：每个脱敏 key 后直显状态徽章（row.key_status 与 api_keys 同序对齐；无 key 平台仍显「网页登录」）
+    const keys = (p.api_keys || []).length
+      ? p.api_keys.map((k, i) => esc(k) + " " + keyStatusBadge((p.key_status || [])[i])).join("<br>")
+      : '<span class="dim">网页登录</span>';
     const models = (p.models || []).length + Object.keys(p.model_map || {}).length;
     const stateTxt = !p.enabled ? "已停用" : (p.key_count ? "启用" : "缺 key");
     const stateCls = !p.enabled ? "" : (p.key_count ? "ok" : "warn");

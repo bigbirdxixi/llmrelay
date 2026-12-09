@@ -6266,3 +6266,67 @@ def test_r209_health_runtime_metrics(client, hdr):
     for anchor in ("inflight_guard", "async def relay_aggregate", "async def _relay_impl",
                    "async def _relay_aggregate_impl"):
         assert anchor in gw_src, f"gateway.py 缺 R209 锚点 {anchor!r}"
+
+
+def test_r210_platform_key_status_badge(client, hdr):
+    """v2.2.2 R210：/api/providers 行附逐 key 健康快照（key_status，与 api_keys 下标对齐），
+    平台页 API Key 列每个脱敏 key 后直显状态徽章；徽章只读，选 key 仍走 next_key 分级冷却。"""
+    from app.main import store, tenants
+    from app.registry import RELEASE_STREAK
+    from pathlib import Path
+
+    # 共享 client 的 cookie 可能残留前序用例登录的普通用户（current_user 优先 cookie）——
+    # 会把 hdr 鉴权的写端点导向别的租户 registry（本仓回归加固先例：R207 撤案前同款坑）。
+    # 租户相关断言前必须先清干净，保证 POST/GET 落在 first_admin 的 reg 上。
+    client.cookies.clear()
+
+    reg = tenants.get(store.first_admin()["id"])
+    r = client.post("/api/providers", headers=hdr, json={
+        "platform": "p210", "name": "R210 测试", "type": "openai",
+        "base_url": "https://example.com/v1", "api_keys": ["sk-r210-a", "sk-r210-b"],
+        "models": ["m1"]})
+    assert r.status_code == 200, r.text
+    up = reg.find("p210")
+    assert up is not None, "测试平台应已登记"
+
+    def row():
+        rr = client.get("/api/providers", headers=hdr)
+        assert rr.status_code == 200, rr.text
+        return [p for p in rr.json()["data"] if p["platform"] == "p210"][0]
+
+    try:
+        # 1) key_status 与 2 个 key 一一对齐（idx 0/1），无失败记录 = 不冷却
+        p = row()
+        ks = p.get("key_status")
+        assert isinstance(ks, list) and len(ks) == 2, "key_status 必须与 2 个 key 对齐"
+        assert [e["index"] for e in ks] == [0, 1]
+        assert [e["cooling"] for e in ks] == [False, False]
+        assert p["api_keys"][0] != "sk-r210-a", "列表里的 key 不能是明文"
+
+        # 2) key 0 报 429 → cooling=True（剩余时长/失败码可见），key 1 不受影响（冷却按 key 隔离）
+        reg.report(up, 0, False, http_status=429)
+        ks = row()["key_status"]
+        assert ks[0]["cooling"] is True and ks[0]["last_status"] == 429 and ks[0]["cooldown_left_s"] > 0, ks[0]
+        assert ks[1]["cooling"] is False, "冷却必须按 key 隔离"
+
+        # 3) key 1 报 401 → 失效长冷（CD_INVALID 30min 档）
+        reg.report(up, 1, False, http_status=401)
+        ks = row()["key_status"]
+        assert ks[1]["cooling"] is True and ks[1]["last_status"] == 401 and ks[1]["cooldown_left_s"] > 1700, ks[1]
+
+        # 4) 连击 RELEASE_STREAK 次成功 → 彻底解冷，快照回「正常」
+        for _ in range(RELEASE_STREAK):
+            reg.report(up, 0, True)
+        assert row()["key_status"][0]["cooling"] is False, "连击解冷后 key_status 应不冷却"
+
+        # 5) 结构锚点：后端 row["key_status"] + 前端徽章函数与逐 key 对齐渲染
+        root = Path(__file__).resolve().parent.parent
+        admin_src = (root / "app" / "admin.py").read_text(encoding="utf-8")
+        html_src = (root / "app" / "static" / "index.html").read_text(encoding="utf-8")
+        assert 'row["key_status"]' in admin_src, "admin.py 缺 R210 后端锚点"
+        for anchor in ("function keyStatusBadge(", "(p.key_status || [])[i]"):
+            assert anchor in html_src, f"index.html 缺 R210 锚点 {anchor!r}"
+    finally:
+        client.delete("/api/providers/p210", headers=hdr)
+        for i in (0, 1):
+            reg._cooldown.pop(("p210", i), None)

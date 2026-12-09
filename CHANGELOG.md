@@ -34,6 +34,12 @@
 - 改动面：`app/gateway.py`（POOL 常量 + inflight_guard + relay/relay_aggregate 入口包裹，实现体改名 _relay_impl/_relay_aggregate_impl）+ `app/config.py`（STARTED_AT）+ `app/storage.py`（count_requests/count_sessions）+ `app/admin.py`（/api/health runtime 块）
 - 回归测试 R209（test_r209_health_runtime_metrics：runtime 六字段齐全、池容量与 gateway 常量一致、requests_rows 与存储层一致、在途数读活计数器（置位回显再还原）、真实中转一次后在途归零 + 假上游收到、gateway 两入口包裹结构锚点）
 
+### 新增：上游平台页 API Key 列直显 key 状态（R210，逐 key 健康徽章）
+- 动机：平台页 API Key 列只显脱敏 key，哪个上游 key 正在限流/失效/冷却要进「编辑平台」弹窗才看得到——多 key 平台（如 Agnes 3 key）一眼看不出健康分布
+- 现语义：`GET /api/providers` 每行附 `key_status`（registry 分级冷却快照，与 api_keys 下标一一对齐：`cooling / cooldown_left_s / last_status / fail_level / weight`；多租户汇总视图按各租户自己的 reg 取）；前端 API Key 列每个脱敏 key 后渲染小徽章——不冷却 = 绿「正常」（悬停提示最近失败已恢复/无活动冷却）；冷却中 = 401/403 红「失效·剩 N 分钟」、429 橙「限流·剩 N 分钟」、连接失败橙「连接失败·剩 N 分钟」、5xx 橙「上游 5xx·剩 N 分钟」。探测（「测试」probe）与 refreshAll 完成后自动重渲染跟随最新快照；徽章纯只读展示，不参与选 key（选择仍走 next_key 分级冷却逻辑，R190–R192）
+- 改动面：`app/admin.py`（GET /providers 行附 key_status，单租户/多租户两路径）+ `app/static/index.html`（keyStatusBadge + API Key 单元格逐 key 渲染）
+- 回归测试 R210（test_r210_platform_key_status_badge：p210 双 key 平台 key_status 对齐（2 条 idx 0/1、不冷却）、429 失败 → key 0 cooling=True+last_status=429+剩余时长>0 且 key 1 不受影响、401 → key 1 失效长冷、连击 RELEASE_STREAK 次成功解冷回正常、后端 row["key_status"] 与前端 keyStatusBadge 结构锚点；finally 清测试平台与冷却条目）
+
 ## [2.2.1] - 2026-12-07
 
 ### 修复：邮件确认链接缺反向代理子路径前缀（R203，base_path 拼接 + mail.base_url 覆盖）

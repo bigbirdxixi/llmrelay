@@ -293,17 +293,27 @@ def _public(up: Upstream) -> dict:
 
 @router.get("/providers")
 async def list_providers(request: Request, _: None = Depends(auth)):
+    # v2.2.2 R210：每行附逐 key 健康快照（registry 分级冷却 key_status，按 key 下标与 api_keys 对齐）
+    # —— 平台页 API Key 列在脱敏 key 后直显状态徽章；多租户下按各租户自己的 reg 取。
     if _multi_mode(request):
         data = []
         for uid, label, reg in _sel_tenant_regs(request):
+            ks = reg.key_status()
             for u in reg.upstreams:
                 row = _public(u)
                 row["tenant"] = uid
                 row["tenant_label"] = label
+                row["key_status"] = [e for e in ks if e["platform"] == u.platform]
                 data.append(row)
         return {"data": data, "presets": PRESETS, "all": True}
     reg = _reg(request)
-    return {"data": [_public(u) for u in reg.upstreams], "presets": PRESETS}
+    ks = reg.key_status()
+    data = []
+    for u in reg.upstreams:
+        row = _public(u)
+        row["key_status"] = [e for e in ks if e["platform"] == u.platform]
+        data.append(row)
+    return {"data": data, "presets": PRESETS}
 
 
 @router.get("/aggregates")
