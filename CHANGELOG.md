@@ -16,6 +16,12 @@
 - 改动面：`app/auth.py`（LOGIN_FAIL_* 常量 + lock_remaining/register_failure/clear_failures 三 helper）+ `app/admin.py`（auth_login 守卫 8 行）+ `app/storage.py`（delete_meta + purge_meta_prefix）+ `app/main.py`（生命周期任务挂 meta 清理）
 - 回归测试 R206（test_r206_login_bruteforce_guard：双维度计数/达阈值锁/邮箱维度独立于 IP、成功清零、窗口过期重置、API 统一话术（不存在 vs 错密码同文）+ 锁定 429 正确密码也拒、meta 卫生清理只删超龄键、admin/main 结构锚点；finally 清全部测试计数不污染共享会话）
 
+### 新增：聚合模型条目动态跟价（R207，entry_prices 内联价，opt-in 优先于平台规则绑定）
+- 动机：计费语义（R181 价格规则）按「实际命中的 (平台, 上游模型)」绑定规则计费，但聚合模型条目本身不能带价——想把「命中哪个上游按哪个价」做成本，得去每个上游平台里建规则 + 绑定，缺一个聚合入口
+- 现语义：`POST /api/aggregates` 接受可选 `entry_prices` = {「平台/模型」条目: {request_fee/input_per_1k/cache_hit_per_1k/output_per_1k/second_fee}}（键必须在本聚合条目内、逐条 5 字段校验同价格规则、全零条目自动剥离）；记账（gateway.record）先查命中条目的内联价，**有则按内联价计费，无则回落平台规则绑定/免费（不配置 = 今天行为，零回归）**；内联价随聚合标记项（`_kind: aggregates` 同项 `entry_pricing` 键）落盘热加载，坏条目告警跳过不炸热加载；条目失效清理（prune/删聚合）同步清内联价防悬空；`GET /api/aggregates` 条目行回显 `price`；设置页聚合编辑弹窗每条目标「跟价/改价」展开 5 字段输入、聚合面板 chip 带「价」标记
+- 改动面：`app/registry.py`（agg_entry_prices 加载/持久化/set_aggregate_entry_prices/aggregate_entry_price/aggregate_info price 行/prune 与删除清理）+ `app/gateway.py`（record 计费查价 2 行）+ `app/admin.py`（/api/aggregates 校验 + 回显）+ `app/static/index.html`（聚合编辑跟价面板 + 面板标记 + 保存载荷）
+- 回归测试 R207（test_r207_aggregate_entry_price_follow：x401 平台 401 首条 failover 到 anthropic 条目记账 = 内联价 0.022 元（分项 0.012/0.01 一致）、无内联价同构聚合免费对照、GET 回显 price、400 三场景（键不在条目/负价/非对象）、finally 清测试平台与聚合）
+
 ## [2.2.1] - 2026-12-07
 
 ### 修复：邮件确认链接缺反向代理子路径前缀（R203，base_path 拼接 + mail.base_url 覆盖）

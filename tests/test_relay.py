@@ -6172,3 +6172,79 @@ def test_r206_login_bruteforce_guard(client):
     finally:
         A.LOGIN_FAIL_MAX = old_max
         store.purge_meta_prefix(A.LOGIN_FAIL_META_PREFIX, 0)      # 清掉本测试全部计数（含 testclient IP 维度）
+
+
+# ---------------------------------------------------------------- R207 聚合条目动态跟价
+def test_r207_aggregate_entry_price_follow(client, hdr, upstream_port):
+    """v2.2.2 R207（动态跟价，opt-in）：聚合条目可带内联价格 entry_prices={「平台/模型」: 价格字段}，
+    命中该条目时按此价计费（优先于平台价格规则绑定）；不配置 = 今天行为（平台规则绑定/免费）。
+
+    场景：建 x401 平台（chat 恒 401）当聚合第 1 条 → failover 落到第 2 条（anthropic 条目，
+    fake usage input=12/output=5）→ 记账按内联价（1.0/1K 输入 + 2.0/1K 输出 = 0.022 元）；
+    对照聚合不带内联价 → 免费（无平台规则绑定 = 0）；API 校验 400；GET 回显 price。
+    """
+    from app.main import store
+
+    base = f"http://127.0.0.1:{upstream_port}"
+    # 1) x401 平台：chat/completions 恒 401（模拟坏 key），当聚合第 1 条制造 failover
+    r = client.post("/api/providers", headers=hdr, json={
+        "platform": "fakex401", "name": "R207 X401", "type": "openai",
+        "base_url": base + "/x401/v1", "api_keys": ["sk-r207-x401"], "models": ["fake-gpt"]})
+    assert r.status_code == 200, r.text
+
+    try:
+        # 2) 带内联价的聚合：第 2 条 fakeclaude/fake-claude 命中时按此价计费
+        r = client.post("/api/aggregates", headers=hdr, json={
+            "name": "r207-agg",
+            "entries": ["fakex401/fake-gpt", "fakeclaude/fake-claude"],
+            "entry_prices": {"fakeclaude/fake-claude": {"input_per_1k": 1.0, "output_per_1k": 2.0}}})
+        assert r.status_code == 200, r.text
+        assert r.json()["entry_prices"]["fakeclaude/fake-claude"]["input_per_1k"] == 1.0
+
+        # 回显：GET /api/aggregates 条目行带 price（None = 未配）
+        data = client.get("/api/aggregates", headers=hdr).json()["data"]
+        agg = [a for a in data if a["name"] == "r207-agg"][0]
+        prices = {e["entry"]: e.get("price") for e in agg["entries"]}
+        assert prices["fakeclaude/fake-claude"] and prices["fakex401/fake-gpt"] is None
+
+        # 3) 调用聚合：x401 条 401 → failover 到 fakeclaude → 成功，记账按内联价
+        r = client.post("/v1/chat/completions", headers=hdr, json={
+            "model": "r207-agg", "stream": False,
+            "messages": [{"role": "user", "content": "r207"}]})
+        assert r.status_code == 200, r.text
+        row = store._conn.execute(
+            "SELECT model, cost, cost_input, cost_output FROM requests "
+            "WHERE model_alias = 'r207-agg' AND status = 'ok' ORDER BY id DESC LIMIT 1").fetchone()
+        assert row is not None, "聚合成功请求应有记账行"
+        assert row[0] == "fake-claude", "failover 应落到第 2 条"
+        # fake anthropic usage：input=12 / output=5 → 12/1000*1.0 + 5/1000*2.0 = 0.022
+        assert abs(row[1] - 0.022) < 1e-9, f"按内联价计费（实 {row[1]}）"
+        assert abs(row[2] - 0.012) < 1e-9 and abs(row[3] - 0.01) < 1e-9, "分项与内联价一致"
+
+        # 4) 对照：不带内联价的同构聚合 → 无平台规则绑定 = 免费（今天行为）
+        r = client.post("/api/aggregates", headers=hdr, json={
+            "name": "r207-free", "entries": ["fakex401/fake-gpt", "fakeclaude/fake-claude"]})
+        assert r.status_code == 200
+        r = client.post("/v1/chat/completions", headers=hdr, json={
+            "model": "r207-free", "stream": False,
+            "messages": [{"role": "user", "content": "r207-free"}]})
+        assert r.status_code == 200, r.text
+        row = store._conn.execute(
+            "SELECT cost FROM requests WHERE model_alias = 'r207-free' AND status = 'ok' "
+            "ORDER BY id DESC LIMIT 1").fetchone()
+        assert row is not None and float(row[0] or 0) == 0.0, "未配内联价 = 免费（不配置 = 今天行为）"
+
+        # 5) 校验：entry_prices 键不在条目清单 / 价格为负 / 非对象 → 400
+        assert client.post("/api/aggregates", headers=hdr, json={
+            "name": "r207-bad", "entries": ["fakeclaude/fake-claude"],
+            "entry_prices": {"nope/no-such": {"input_per_1k": 1.0}}}).status_code == 400
+        assert client.post("/api/aggregates", headers=hdr, json={
+            "name": "r207-bad", "entries": ["fakeclaude/fake-claude"],
+            "entry_prices": {"fakeclaude/fake-claude": {"input_per_1k": -1.0}}}).status_code == 400
+        assert client.post("/api/aggregates", headers=hdr, json={
+            "name": "r207-bad", "entries": ["fakeclaude/fake-claude"],
+            "entry_prices": ["x"]}).status_code == 400
+    finally:
+        client.delete("/api/aggregates/r207-agg", headers=hdr)
+        client.delete("/api/aggregates/r207-free", headers=hdr)
+        client.delete("/api/providers/fakex401", headers=hdr)

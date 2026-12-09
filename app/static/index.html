@@ -1802,7 +1802,7 @@ function aggregatePanelHtml(){
         <td><b class="mono">${esc(a.name)}</b></td>
         ${acctTd}
         <td>${a.entries.map(e => e.ok
-            ? `<span class="chip mono" title="解析到 ${esc(e.platform)} / ${esc(e.up_model)}">${esc(e.entry)}</span>`
+            ? `<span class="chip mono" title="解析到 ${esc(e.platform)} / ${esc(e.up_model)}${e.price ? " · 已设跟价" : ""}">${esc(e.entry)}${e.price ? " 价" : ""}</span>`
             : `<span class="chip mono dim" style="text-decoration:line-through" title="解析不到（平台停用或模型未登记）">${esc(e.entry)}</span>`).join(" ")}</td>
         <td class="num">${a.usable}/${a.entries.length}</td>
         <td class="num">${ops}</td></tr>`;
@@ -1831,8 +1831,10 @@ function aggEntryOptions(){
 function editAggregate(name){
   S.aggEdit = name
     ? (() => { const a = (S.aggregates||[]).find(x => x.name === name);
-        return {name, entries: a ? a.entries.map(e => e.entry) : []}; })()
-    : {name: "", entries: []};
+        const prices = {};
+        for(const e of (a ? a.entries : [])){ if(e.price) prices[e.entry] = e.price; }
+        return {name, entries: a ? a.entries.map(e => e.entry) : [], prices}; })()
+    : {name: "", entries: [], prices: {}};
   const opts = aggEntryOptions();
   $("#modalBody").innerHTML = `
     <h3>${name ? "编辑聚合模型 · " + esc(name) : "新增聚合模型"}</h3>
@@ -1847,7 +1849,8 @@ function editAggregate(name){
         <span class="dim" style="font-size:11.5px;align-self:center">已有 ${S.aggEdit.entries.length} 条（最多 20）</span>
       </div></div>
     <div class="field"><label>条目顺序（轮询顺序，失败冷却 60s 自动跳过）</label>
-      <div id="ag_rows" style="display:flex;flex-direction:column;gap:4px;max-width:460px"></div></div>
+      <div id="ag_rows" style="display:flex;flex-direction:column;gap:4px;max-width:520px"></div>
+      <div class="dim" style="font-size:11.5px;margin-top:4px">v2.2.2 R207「跟价」：给条目设内联价格，命中该条目时按此价计费（优先于平台价格规则绑定；不填 = 今天行为：按平台绑定规则或免费）</div></div>
     <div class="row" style="justify-content:flex-end">
       <button class="btn" onclick="closeModal()">取消</button>
       <button class="btn primary" onclick="saveAggregate()">保存</button>
@@ -1855,16 +1858,57 @@ function editAggregate(name){
   agRenderRows();
   $("#modal").classList.add("on");
 }
+const PRICE_FIELD_LABELS = [["request_fee","请求费/次"],["input_per_1k","输入/1K"],["cache_hit_per_1k","缓存命中/1K"],["output_per_1k","输出/1K"],["second_fee","秒费/秒"]];
+function agPriceRow(i){
+  const e = S.aggEdit.entries[i]; if(!e) return "";
+  const p = S.aggEdit.prices[e] || {};
+  return `<div id="agp_${i}" style="display:none;flex-direction:column;gap:4px;margin:2px 0 2px 24px;padding:6px;border:1px solid var(--border,#444);border-radius:6px;max-width:460px">
+    <div class="dim" style="font-size:11px">跟价 · ${esc(e)}（元，留空 = 不设）</div>
+    ${PRICE_FIELD_LABELS.map(([f, label]) => `<label style="display:flex;gap:6px;align-items:center;font-size:12px">
+      <span class="dim" style="width:86px">${label}</span>
+      <input class="agp_in mono" data-ref="${esc(e)}" data-f="${f}" type="number" min="0" step="any"
+        value="${p[f] ? p[f] : ""}" style="width:110px" placeholder="0" /></label>`).join("")}
+    <div><button class="btn sm" onclick="agPriceClear('${esc(e)}')">清除该条跟价</button></div>
+  </div>`;
+}
+function agTogglePrice(i){
+  const el = $(`#agp_${i}`); if(!el) return;
+  el.style.display = el.style.display === "none" ? "flex" : "none";
+}
+function agPriceClear(ref){
+  delete S.aggEdit.prices[ref];
+  agRenderRows();
+}
 function agRenderRows(){
   const box = $("#ag_rows"); if(!box) return;
-  box.innerHTML = S.aggEdit.entries.length ? S.aggEdit.entries.map((e, i) =>
-    `<div style="display:flex;gap:6px;align-items:center">
+  box.innerHTML = S.aggEdit.entries.length ? S.aggEdit.entries.map((e, i) => {
+    const hasP = !!(S.aggEdit.prices[e] && Object.values(S.aggEdit.prices[e]).some(v => v));
+    return `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
       <span class="dim mono" style="font-size:11px;width:18px">${i + 1}</span>
-      <span class="chip mono" style="flex:1">${esc(e)}</span>
+      <span class="chip mono" style="flex:1">${esc(e)}${hasP ? ' <span style="color:#7ec6ff" title="该条目已设跟价">价</span>' : ""}</span>
       <button class="btn sm" title="上移" onclick="agMove(${i},-1)">↑</button>
       <button class="btn sm" title="下移" onclick="agMove(${i},1)">↓</button>
+      <button class="btn sm" title="设置/取消该条目的跟价" onclick="agTogglePrice(${i})">${hasP ? "改价" : "跟价"}</button>
       <button class="btn sm danger" title="移除" onclick="agDel(${i})">×</button>
-    </div>`).join("") : '<span class="dim" style="font-size:12px">还没有条目，从上方选择加入</span>';
+      ${agPriceRow(i)}
+    </div>`;}).join("") : '<span class="dim" style="font-size:12px">还没有条目，从上方选择加入</span>';
+  // 展开态下同步输入值（重渲染后保留用户已填数字）
+  for(const [i, e] of S.aggEdit.entries.entries()){
+    const el = $(`#agp_${i}`); if(!el || el.style.display === "none") continue;
+    for(const inp of el.querySelectorAll(".agp_in")){
+      const v = (S.aggEdit.prices[inp.dataset.ref] || {})[inp.dataset.f];
+      inp.value = v ? v : "";
+    }
+  }
+}
+function agCollectPrices(){
+  const out = {};
+  for(const el of document.querySelectorAll("#ag_rows .agp_in")){
+    const ref = el.dataset.ref, f = el.dataset.f;
+    const v = parseFloat(el.value);
+    if(!isNaN(v) && v > 0){ (out[ref] = out[ref] || {})[f] = v; }
+  }
+  S.aggEdit.prices = out;
 }
 function agAddPicks(){
   const sel = $("#ag_pick"); if(!sel) return;
@@ -1886,8 +1930,9 @@ async function saveAggregate(){
   const name = ($("#ag_name") ? $("#ag_name").value : "").trim();
   const entries = S.aggEdit.entries;
   if(!name || !entries.length){ alert("需要聚合名和至少一个条目"); return; }
+  agCollectPrices();     // v2.2.2 R207：收集展开的跟价输入（未填/0 = 该条不跟价）
   try{
-    await api("/api/aggregates", {method: "POST", body: {name, entries}});
+    await api("/api/aggregates", {method: "POST", body: {name, entries, entry_prices: S.aggEdit.prices}});
     closeModal();
     await renderProviders();
   }catch(e){ alert("保存失败：" + e.message); }

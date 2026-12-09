@@ -434,9 +434,14 @@ class Gateway:
             reg = self.tenants.get(int(uid)) if (self.tenants is not None and uid) else None
             # v2.1.2 R181：价格规则——按实际命中的 (平台, 上游模型) 绑定的规则计费；
             # 未绑定 / 规则不存在 → 免费只统计（旧按模型价格表已废弃，记账时冻结规则价格）
-            prices = (reg.resolve_pricing(kw.get("model_alias") or "",
-                                          kw.get("platform"), kw.get("model"))
-                      if reg is not None else None)
+            # v2.2.2 R207：聚合条目内联价（动态跟价，opt-in）优先于平台规则绑定
+            prices = None
+            if reg is not None:
+                prices = reg.aggregate_entry_price(
+                    kw.get("model_alias") or "", kw.get("platform"), kw.get("model"))
+                if prices is None:
+                    prices = reg.resolve_pricing(
+                        kw.get("model_alias") or "", kw.get("platform"), kw.get("model"))
             total, creq, cin, ccache, cout, csec = P.cost_for(
                 prices,
                 prompt_tokens=kw.get("prompt_tokens") or 0,

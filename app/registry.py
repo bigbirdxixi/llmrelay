@@ -140,6 +140,9 @@ class Registry:
         self._mtime: Optional[float] = None
         # 聚合模型：{聚合名: ["平台/模型", ...]}，条目在文件里以 {"_kind":"aggregates"} 标记项存放
         self.aggregates: dict[str, list[str]] = {}
+        # v2.2.2 R207 聚合条目内联价格（动态跟价，opt-in）：{聚合名: {"平台/模型": {价格字段}}}
+        # 命中该条目时按此价计费（优先于平台规则绑定）；缺省无内联价 = 今天行为（平台绑定/免费）
+        self.agg_entry_prices: dict[str, dict[str, dict]] = {}
         self._agg_rr: dict[str, int] = {}
         self._agg_cd: dict[tuple[str, str], float] = {}
         # 模型费用配置（v2.1.0 R153）：{客户端模型名: {价格字段}}，
@@ -187,6 +190,25 @@ class Registry:
                     aggs.update({str(k): [str(e) for e in v]
                                  for k, v in mk["aggregates"].items() if isinstance(v, list)})
             self.aggregates = aggs
+            # v2.2.2 R207：聚合条目内联价格（动态跟价）——同一标记项的 entry_pricing 键；
+            # 坏价格条目不炸热加载（同 pricing 标记项口径：逐条 parse，失败告警跳过）
+            eprices: dict[str, dict[str, dict]] = {}
+            for mk in marker:
+                ep_raw = mk.get("entry_pricing") if isinstance(mk, dict) else None
+                if not isinstance(ep_raw, dict):
+                    continue
+                for agg_name, refs in ep_raw.items():
+                    if not isinstance(refs, dict):
+                        continue
+                    parsed = {}
+                    for ref, row in refs.items():
+                        try:
+                            parsed.update(P.parse_pricing({str(ref): row}))
+                        except ValueError:
+                            log.warning("聚合 %s 条目 %s 的内联价格不合法，忽略该条", agg_name, ref)
+                    if parsed:
+                        eprices[str(agg_name)] = parsed
+            self.agg_entry_prices = eprices
             # 费用配置标记项（v2.1.0 R153）：坏条目不整体炸掉热加载，按无费用处理并告警
             pricing: dict[str, dict] = {}
             for mk in pricemark:
@@ -318,8 +340,37 @@ class Registry:
             base = [x for x in self._raw
                    if not (isinstance(x, dict) and x.get("_kind") == "aggregates")]
             if self.aggregates:
-                base.append({"_kind": "aggregates", "aggregates": self.aggregates})
+                marker = {"_kind": "aggregates", "aggregates": self.aggregates}
+                # v2.2.2 R207：条目内联价格随同一标记项落盘（空则不带键，缺省 = 无跟价）
+                ep = {n: dict(v) for n, v in self.agg_entry_prices.items() if v}
+                if ep:
+                    marker["entry_pricing"] = ep
+                base.append(marker)
             self._write(base)
+
+    def set_aggregate_entry_prices(self, name: str, prices: dict[str, dict] | None) -> None:
+        """v2.2.2 R207：全量覆盖保存某聚合的条目内联价格（{条目ref: 价格字段 dict}，
+        入参应为 parse_pricing 归一后的非零条目；None/空 = 清掉该聚合全部内联价）。"""
+        with self._lock:
+            clean = {str(k): dict(v) for k, v in (prices or {}).items() if v}
+            if clean:
+                self.agg_entry_prices[name] = clean
+            elif name in self.agg_entry_prices:
+                del self.agg_entry_prices[name]
+        self._persist_aggregates()
+
+    def aggregate_entry_price(self, agg_name: str, platform: str | None,
+                             up_model: str | None) -> dict | None:
+        """v2.2.2 R207 动态跟价：命中的「平台/模型」条目带内联价时返回该价格 dict；
+        未配置 / 条目无内联价 / up_model 缺失（生成类端点 model kw 是客户端别名）→ None
+        （调用方回落 resolve_pricing 平台规则绑定——不配置 = 今天行为）。"""
+        entry = self.agg_entry_prices.get(str(agg_name or "").strip())
+        if not entry:
+            return None
+        model = str(up_model or "").strip()
+        if not model:
+            return None
+        return entry.get(f"{str(platform or '').strip()}/{model}")
 
     def upsert_aggregate(self, name: str, entries: list[str]) -> None:
         with self._lock:
@@ -331,6 +382,7 @@ class Registry:
             if name not in self.aggregates:
                 return False
             del self.aggregates[name]
+            self.agg_entry_prices.pop(name, None)     # v2.2.2 R207：聚合删了内联价随之清
             self._agg_rr.pop(name, None)
             for k in [k for k in self._agg_cd if k[0] == name]:
                 self._agg_cd.pop(k, None)
@@ -535,6 +587,10 @@ class Registry:
                 for ck in [k for k in self._agg_cd
                            if k[0] == agg_name and k[1] not in kept_names]:
                     self._agg_cd.pop(ck, None)
+                # v2.2.2 R207：条目内联价随失效条目同步清（条目删了价格不能悬空）
+                if agg_name in self.agg_entry_prices:
+                    self.agg_entry_prices[agg_name] = {
+                        r: p for r, p in self.agg_entry_prices[agg_name].items() if r in kept_names}
             if removed:
                 self._persist_aggregates()
                 log.info("聚合模型：移除 %d 条失效条目（platform=%s，目标平台/模型已不登记）",
@@ -577,15 +633,17 @@ class Registry:
                 self._agg_cd.pop((name, entry), None)
 
     def aggregate_info(self) -> list[dict]:
-        """给 UI / API：每个聚合名 + 各条目的解析状态。"""
+        """给 UI / API：每个聚合名 + 各条目的解析状态。v2.2.2 R207：条目行加 price（内联价，None = 未配）。"""
         out = []
         for name, entries in self.aggregates.items():
             rows = []
+            ep = self.agg_entry_prices.get(name) or {}
             for e in entries:
                 r = self.resolve(e)
                 rows.append({"entry": e, "ok": self.entry_fresh(e),
                              "up_model": r[1] if r else "",
-                             "platform": r[0].platform if r else e.split("/", 1)[0]})
+                             "platform": r[0].platform if r else e.split("/", 1)[0],
+                             "price": ep.get(e)})
             out.append({"name": name, "entries": rows,
                        "usable": sum(1 for r in rows if r["ok"])})
         return out
