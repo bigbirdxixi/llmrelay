@@ -6033,19 +6033,28 @@ def test_r205_log_retention_and_session_purge(client, hdr):
     def iso(days_ago: float) -> str:
         return (now - timedelta(days=days_ago)).isoformat(timespec="seconds")
 
-    # 1) prune：3 条 8 天前旧行 + 2 条当前新行，cutoff = 7 天前 → 只删 3 旧行
+    # 1) prune：3 条 8 天前旧行 + 2 条当前新行，cutoff = 7 天前 → 旧标记行必删、新行不误删。
+    #    注意：共享会话 DB 上其他测试可能有更早的回插样本行——只断言标记行命运，不断绝对数。
     for i in range(3):
         store.record(request_id=f"r205-old-{i}", ts=iso(8), platform="fake", model="fake-gpt")
     for i in range(2):
         store.record(request_id=f"r205-new-{i}", ts=now.isoformat(timespec="seconds"),
                      platform="fake", model="fake-gpt")
     cutoff = iso(7)
-    assert store.prune_old_requests(cutoff, batch=2) == 3, "3 行按 batch=2 应 2 批删完"
+    assert store.prune_old_requests(cutoff, batch=2) >= 3, "3 条旧标记行应按批删完"
     ids = [r[0] for r in store._conn.execute(
         "SELECT request_id FROM requests WHERE request_id LIKE 'r205-%'").fetchall()]
     assert "r205-old-0" not in ids and "r205-old-2" not in ids, "过期行应被删"
     assert "r205-new-0" in ids and "r205-new-1" in ids, "cutoff 之后的新行不能误删"
     assert store.prune_old_requests(cutoff) == 0, "幂等：再清一次应 0 行"
+
+    # 1b) 批量语义（独立区段：2020 年区没有任何其他测试样本）：5 旧行 batch=2 → 恰好删 5、3 批
+    y2020 = datetime(2020, 1, 1, tzinfo=now.tzinfo).isoformat(timespec="seconds")
+    for i in range(5):
+        store.record(request_id=f"r205-batch-{i}", ts=y2020, platform="fake", model="fake-gpt")
+    assert store.prune_old_requests(
+        datetime(2020, 6, 1, tzinfo=now.tzinfo).isoformat(timespec="seconds"), batch=2) == 5, \
+        "2020 区 5 行按 batch=2 应恰好 3 批删完、总数 5"
 
     # 2) 会话清理：过期删、未过期留
     admin = store.first_admin()
@@ -6184,7 +6193,8 @@ def test_r207_aggregate_entry_price_follow(client, hdr, upstream_port):
     对照聚合不带内联价 → 免费（无平台规则绑定 = 0）；API 校验 400；GET 回显 price。
     """
     from app.main import store
-
+    client.cookies.clear()   # current_user 优先会话 cookie：前面测试登录的残留 cookie 会把
+                             # /api/aggregates 导向别的租户 registry（fakeclaude 不在其中 → 400）
     base = f"http://127.0.0.1:{upstream_port}"
     # 1) x401 平台：chat/completions 恒 401（模拟坏 key），当聚合第 1 条制造 failover
     r = client.post("/api/providers", headers=hdr, json={
