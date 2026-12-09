@@ -2,6 +2,8 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/)，版本号用 SemVer。
 
+## [2.2.2] - 2026-12-09
+
 ## [2.2.1] - 2026-12-07
 
 ### 修复：邮件确认链接缺反向代理子路径前缀（R203，base_path 拼接 + mail.base_url 覆盖）
