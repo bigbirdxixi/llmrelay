@@ -3319,8 +3319,21 @@ async function renderSettings(){
         <tr><td class="dim">Images</td><td class="mono">POST ${esc(base)}/v1/images/generations</td></tr>
         <tr><td class="dim">Videos</td><td class="mono">POST ${esc(base)}/v1/videos · GET ${esc(base)}/v1/videos</td></tr>
         <tr><td class="dim">Embeddings</td><td class="mono">POST ${esc(base)}/v1/embeddings</td></tr>
+        ${s.is_admin ? `<tr><td class="dim">数据保留（v2.2.2 R205）</td><td class="mono">请求日志保留
+          <input id="retDays" type="number" min="0" step="1" value="${esc(s.log_retention_days ?? 0)}" style="width:70px" /> 天
+          <button class="btn" onclick="saveRetention()">保存</button>
+          <span class="dim">0 = 永久保留；保存后 ≤24h 内后台自动批量清理超期日志</span></td></tr>` : ""}
       </tbody></table>
     </div>`;
+}
+
+async function saveRetention(){
+  const v = parseInt($("#retDays").value, 10);
+  if(isNaN(v) || v < 0) return toast("保留天数须为 ≥ 0 的整数（0 = 永久保留）", "err");
+  try{
+    const r = await api("/api/settings/log-retention", { method: "POST", body: { days: v } });
+    toast("已保存：请求日志保留 " + (r.log_retention_days ? r.log_retention_days + " 天" : "永久") + "（立即生效）", "ok");
+  }catch(e){ toast("保存失败：" + e.message, "err"); }
 }
 
 async function saveBasePath(){

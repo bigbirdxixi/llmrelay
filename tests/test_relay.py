@@ -6010,3 +6010,81 @@ def test_r204_users_tab_follows_tenant_filter():
         "当前视角下没有账号",
     ):
         assert anchor in html, f"index.html 缺 R204 账号视角筛选接线 {anchor!r}"
+
+
+# ---------------------------------------------------------------- R205 数据生命周期（日志保留期 + 会话清理）
+def test_r205_log_retention_and_session_purge(client, hdr):
+    """v2.2.2 R205（数据生命周期）：settings.json `log.retention_days`（缺省 0 = 永久保留）；
+    >0 时后台 _lifecycle_loop ≤24h 批量清一次过期请求日志，每小时顺手清过期会话。
+
+    行为：prune_old_requests 按批删 ts<cutoff 行（不误删新行、返回总数、幂等）；
+    purge_expired_sessions 只删过期会话；/api/settings/log-retention 保存+校验（400/403）；
+    /api/settings 回显 log_retention_days。结构：main.py _lifecycle_loop 挂进 lifespan、
+    index.html「数据保留」行 + saveRetention。
+    """
+    from datetime import datetime, timedelta
+    from pathlib import Path
+    import app.config as C
+    from app import auth as A
+    from app.main import store
+
+    now = datetime.now().astimezone()
+
+    def iso(days_ago: float) -> str:
+        return (now - timedelta(days=days_ago)).isoformat(timespec="seconds")
+
+    # 1) prune：3 条 8 天前旧行 + 2 条当前新行，cutoff = 7 天前 → 只删 3 旧行
+    for i in range(3):
+        store.record(request_id=f"r205-old-{i}", ts=iso(8), platform="fake", model="fake-gpt")
+    for i in range(2):
+        store.record(request_id=f"r205-new-{i}", ts=now.isoformat(timespec="seconds"),
+                     platform="fake", model="fake-gpt")
+    cutoff = iso(7)
+    assert store.prune_old_requests(cutoff, batch=2) == 3, "3 行按 batch=2 应 2 批删完"
+    ids = [r[0] for r in store._conn.execute(
+        "SELECT request_id FROM requests WHERE request_id LIKE 'r205-%'").fetchall()]
+    assert "r205-old-0" not in ids and "r205-old-2" not in ids, "过期行应被删"
+    assert "r205-new-0" in ids and "r205-new-1" in ids, "cutoff 之后的新行不能误删"
+    assert store.prune_old_requests(cutoff) == 0, "幂等：再清一次应 0 行"
+
+    # 2) 会话清理：过期删、未过期留
+    admin = store.first_admin()
+    store.create_session(admin["id"], "r205-sess-expired", iso(1))     # 1 天前过期
+    store.create_session(admin["id"], "r205-sess-live", iso(-1))       # 1 天后过期
+    store.purge_expired_sessions()
+    toks = [r[0] for r in store._conn.execute("SELECT token FROM sessions").fetchall()]
+    assert "r205-sess-expired" not in toks and "r205-sess-live" in toks
+
+    # 3) 设置端点：保存 + 回显 + 校验（改完还原，不污染共享配置）
+    old = C.get_log_retention_days()
+    assert old == 0, "测试环境缺省应为 0（永久保留）"
+    try:
+        assert client.get("/api/settings", headers=hdr).json()["log_retention_days"] == old
+        r = client.post("/api/settings/log-retention", headers=hdr, json={"days": 30})
+        assert r.status_code == 200, r.text
+        assert r.json()["log_retention_days"] == 30
+        assert C.get_log_retention_days() == 30, "保存后热读取立即生效"
+        r = client.post("/api/settings/log-retention", headers=hdr, json={"days": 0})
+        assert r.json()["log_retention_days"] == 0
+        assert client.post("/api/settings/log-retention", headers=hdr,
+                           json={"days": -1}).status_code == 400, "负数须 400"
+        assert client.post("/api/settings/log-retention", headers=hdr,
+                           json={"days": "abc"}).status_code == 400, "非整数须 400"
+    finally:
+        C.set_log_retention_days(old)
+
+    # 4) 非管理员 403（建临时普通账号走会话 cookie）
+    store.create_user("r205-user@test.local", A.hash_password("r205-password"), role="user")
+    r = client.post("/api/auth/login", json={"email": "r205-user@test.local",
+                                              "password": "r205-password"})
+    assert r.status_code == 200
+    cb = {"relay_session": r.cookies.get("relay_session")}
+    assert client.post("/api/settings/log-retention", cookies=cb,
+                       json={"days": 5}).status_code == 403, "普通账号不能改保留期"
+
+    # 5) 结构锚点：lifespan 挂后台任务 + 前端数据保留行
+    main_src = (Path(__file__).resolve().parent.parent / "app" / "main.py").read_text(encoding="utf-8")
+    assert "_lifecycle_loop" in main_src and "prune_old_requests" in main_src, "main.py 缺生命周期任务接线"
+    html = (Path(__file__).resolve().parent.parent / "app" / "static" / "index.html").read_text(encoding="utf-8")
+    for anchor in ('id="retDays"', "/api/settings/log-retention", "saveRetention"):
+        assert anchor in html, f"index.html 缺 R205 数据保留行 {anchor!r}"

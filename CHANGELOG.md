@@ -4,6 +4,12 @@
 
 ## [2.2.2] - 2026-12-09
 
+### 新增：数据生命周期（R205，请求日志保留期 log.retention_days + 后台周期清理 + 会话清理接线）
+- 动机：`requests` 表无保留期、无清理，随生产流量无限增长（磁盘 + 统计查询成本）；`purge_expired_sessions` 已定义但零调用点（sessions 随登录堆积）
+- 现语义：`config/settings.json` 加 `log.retention_days`（缺省 0 = 永久保留 = 历史行为，不配置无感知）；后台 `_lifecycle_loop`（main.py lifespan 挂起，异常不外抛）每小时清一次过期会话、保留期 >0 时 ≤24h 批量清一次超期请求日志（每批 5000 行按 id 顺序删，不误删并发新行，幂等）；设置页「运行信息」加「数据保留」行（仅管理员：输入天数 + 保存，热生效不用重启；`/api/settings/log-retention` 保存，负数/非整数 400、非管理员 403；`/api/settings` 回显 `log_retention_days`）
+- 改动面：`app/config.py`（get/set_log_retention_days）+ `app/storage.py`（prune_old_requests 批量删）+ `app/main.py`（_lifecycle_loop + lifespan 接线）+ `app/admin.py`（/api/settings 字段 + 保存端点）+ `app/static/index.html`（数据保留行 + saveRetention）
+- 回归测试 R205（test_r205_log_retention_and_session_purge：批量删 3 旧留 2 新 + 幂等、会话过期删/未过期留、保存回显/400/403、非管理员 403、main+index 结构锚点）
+
 ## [2.2.1] - 2026-12-07
 
 ### 修复：邮件确认链接缺反向代理子路径前缀（R203，base_path 拼接 + mail.base_url 覆盖）

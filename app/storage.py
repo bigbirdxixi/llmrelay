@@ -1237,6 +1237,26 @@ class Store:
             self._conn.commit()
             return cur.rowcount
 
+    def prune_old_requests(self, cutoff_ts: str, batch: int = 5000) -> int:
+        """v2.2.2 R205：数据生命周期——批量删除 ts 早于 cutoff_ts 的请求日志行。
+
+        每批先按 id 顺序取 batch 行再删（id <= 批内最大 id AND ts < cutoff），
+        避免大表一次全删的长事务/锁；并发写进来的新行 ts >= cutoff，不会误删。
+        返回总删除行数（0 = 无过期行）。cutoff 体例同 record 的 ts（ISO 带时区，seconds）。"""
+        total = 0
+        with self._lock:
+            while True:
+                rows = self._conn.execute(
+                    "SELECT id FROM requests WHERE ts < ? ORDER BY id LIMIT ?",
+                    (cutoff_ts, int(batch))).fetchall()
+                if not rows:
+                    break
+                self._conn.execute(
+                    "DELETE FROM requests WHERE id <= ? AND ts < ?", (rows[-1][0], cutoff_ts))
+                self._conn.commit()
+                total += len(rows)
+        return total
+
     def purge_stale_pending(self, max_age_s: int = 30 * 60) -> int:
         """清理注册后超时未确认邮箱的 pending 账号（连同其会话与 Key），
         释放邮箱使其可以重新注册。返回被清理的账号数。"""

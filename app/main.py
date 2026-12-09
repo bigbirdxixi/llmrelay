@@ -8,6 +8,7 @@ import logging
 import re
 import time
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -67,14 +68,43 @@ async def lifespan(app: FastAPI):
 
     await gw.startup()
     watcher = asyncio.create_task(tenants.watch(5.0))
+    # v2.2.2 R205：数据生命周期后台任务（每小时清理过期会话；配置保留期后 ≤24h 清理一次过期请求日志）
+    lifecycle = asyncio.create_task(_lifecycle_loop(store))
     try:
         yield
     finally:
         watcher.cancel()
+        lifecycle.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await watcher
+        with contextlib.suppress(asyncio.CancelledError):
+            await lifecycle
         await gw.shutdown()
         store.close()
+
+
+async def _lifecycle_loop(store, interval_s: float = 3600.0) -> None:
+    """v2.2.2 R205 数据生命周期：每小时清一次过期会话；请求日志按 log.retention_days
+    （settings.json，缺省 0 = 永久保留）在配置生效后 ≤24h 批量清理一次。
+
+    异常不外抛（记日志下轮重试）——生命周期任务挂了不能拖垮进程。"""
+    last_prune_at = 0.0
+    while True:
+        await asyncio.sleep(interval_s)
+        try:
+            n_sess = store.purge_expired_sessions()
+            if n_sess:
+                log.info("生命周期任务：清理过期会话 %d 条", n_sess)
+            days = config.get_log_retention_days()
+            now_s = time.time()
+            if days > 0 and now_s - last_prune_at >= 86400:
+                cutoff = (datetime.now().astimezone() - timedelta(days=days)).isoformat(timespec="seconds")
+                n_req = store.prune_old_requests(cutoff)
+                last_prune_at = now_s
+                if n_req:
+                    log.info("生命周期任务：清理超保留期（%d 天）请求日志 %d 条", days, n_req)
+        except Exception:
+            log.exception("生命周期任务异常（下轮重试）")
 
 
 log = logging.getLogger("relay")

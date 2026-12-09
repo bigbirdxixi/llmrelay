@@ -1470,7 +1470,25 @@ async def settings(request: Request, _: None = Depends(auth)):
         "base_path_env_locked": config.base_path_env_locked(),
         # v2.2.0 R196：控制台「运行信息」表 DB 行（后端 + 版本；PG 模式含脱敏 DSN/迁移信息）
         "db": store.db_info(),
+        # v2.2.2 R205：请求日志保留期（天；0 = 永久保留），设置页「数据保留」行显示/保存
+        "log_retention_days": config.get_log_retention_days(),
     }
+
+
+@router.post("/settings/log-retention")
+async def set_log_retention(request: Request, _: None = Depends(auth)):
+    """v2.2.2 R205：保存请求日志保留期（天；0 = 永久保留）。立即生效（热读取），无需重启。仅管理员。"""
+    A.require_admin(request)
+    body = await request.json() if await request.body() else {}
+    raw = body.get("days", 0)
+    try:
+        days = int(raw)
+    except (TypeError, ValueError):
+        raise HTTPException(400, "days 必须是整数（0 = 永久保留）")
+    if days < 0:
+        raise HTTPException(400, "days 必须 ≥ 0（0 = 永久保留）")
+    n = config.set_log_retention_days(days)
+    return {"ok": True, "log_retention_days": n}
 
 
 @router.post("/settings/base-path")

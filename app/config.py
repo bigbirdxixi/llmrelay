@@ -90,6 +90,29 @@ def get_mail_base_url() -> str:
     mail = _read_settings().get("mail") or {}
     return str(mail.get("base_url") or "").strip()
 
+
+def get_log_retention_days() -> int:
+    """请求日志保留期（天，v2.2.2 R205）：settings.json 的 `log.retention_days`，缺省 0 = 永久保留。
+
+    >0 时后台生命周期任务（main._lifecycle_loop，≤24h 一次）批量删除 ts 早于
+    「现在 - 保留期」的请求日志行；0/缺省 = 不清理（与历史行为一致，不配置 = 无感知）。
+    每次读取实时取（热生效，设置页保存后立即生效，不用重启）。"""
+    log = _read_settings().get("log") or {}
+    try:
+        n = int(log.get("retention_days", 0))
+    except (TypeError, ValueError):
+        return 0
+    return max(0, n)
+
+
+def set_log_retention_days(days: int) -> int:
+    """保存请求日志保留期（天）；0 = 永久保留。返回落盘值。"""
+    n = max(0, int(days))
+    data = _read_settings()
+    data.setdefault("log", {})["retention_days"] = n
+    SETTINGS_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    return n
+
 # ---- 生产部署 ----
 # 直接 HTTPS（不挂在反向代理后面时用；挂反代时留空，由反代终结 TLS）
 SSL_CERTFILE = os.getenv("RELAY_SSL_CERTFILE", "").strip()
