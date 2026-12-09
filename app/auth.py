@@ -16,6 +16,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import json
 import os
 import re
 import secrets
@@ -239,6 +240,61 @@ def login(store, email: str, password: str) -> dict:
         raise HTTPException(403, "该账号已被禁用")
     store.update_user(user["id"], last_login=datetime.now().astimezone().isoformat(timespec="seconds"))
     return store.get_user(user["id"])
+
+
+# ---------------------------------------------------------------- 登录防爆破（v2.2.2 R206）
+LOGIN_FAIL_WINDOW_S = 15 * 60     # 失败计数滑动窗口（秒）
+LOGIN_FAIL_MAX = 10              # 窗口内失败达到该次数即锁定
+LOGIN_LOCK_S = 30 * 60           # 锁定时长（秒）
+LOGIN_FAIL_META_PREFIX = "login_fail:"
+
+
+def _login_fail_entry(store, source: str) -> dict:
+    raw = store.get_meta(f"{LOGIN_FAIL_META_PREFIX}{source}") or ""
+    try:
+        e = json.loads(raw) if raw else {}
+    except ValueError:
+        e = {}
+    return e if isinstance(e, dict) else {}
+
+
+def login_lock_remaining(store, ip: str, email: str) -> int:
+    """R206：该登录源（IP 与邮箱双维度取大）的锁定剩余秒数；0 = 未锁。"""
+    now = int(time.time())
+    remain = 0
+    for src in {ip, email}:
+        if not src:
+            continue
+        until = int(_login_fail_entry(store, src).get("lock_until", 0) or 0)
+        if until > now:
+            remain = max(remain, until - now)
+    return remain
+
+
+def login_register_failure(store, ip: str, email: str) -> None:
+    """R206：记一次登录失败（双维度各记一份）：滑动窗口计数，达 LOGIN_FAIL_MAX 置锁定。"""
+    now = int(time.time())
+    for src in {ip, email}:
+        if not src:
+            continue
+        e = _login_fail_entry(store, src)
+        window_start = int(e.get("window_start", 0) or 0)
+        if now - window_start >= LOGIN_FAIL_WINDOW_S:
+            e = {"n": 1, "window_start": now, "lock_until": 0}
+        else:
+            e["n"] = int(e.get("n", 0) or 0) + 1
+            e["window_start"] = window_start or now
+        if int(e.get("n", 0)) >= LOGIN_FAIL_MAX:
+            e["lock_until"] = now + LOGIN_LOCK_S
+            e["n"] = 0
+        e["ts"] = now
+        store.set_meta(f"{LOGIN_FAIL_META_PREFIX}{src}", json.dumps(e))
+
+
+def login_clear_failures(store, email: str) -> None:
+    """R206：登录成功清零该邮箱的失败计数（IP 维度由窗口自然过期，生命周期任务兜底清 meta）。"""
+    if email:
+        store.delete_meta(f"{LOGIN_FAIL_META_PREFIX}{email}")
 
 
 # ---------------------------------------------------------------- 邮箱确认（magic link）

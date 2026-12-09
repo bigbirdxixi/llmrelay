@@ -103,6 +103,10 @@ async def _lifecycle_loop(store, interval_s: float = 3600.0) -> None:
                 last_prune_at = now_s
                 if n_req:
                     log.info("生命周期任务：清理超保留期（%d 天）请求日志 %d 条", days, n_req)
+            # v2.2.2 R206：防爆破计数 meta 卫生清理（值 ts 超 24h 的键）
+            n_meta = store.purge_meta_prefix("login_fail:", 86400)
+            if n_meta:
+                log.info("生命周期任务：清理过期防爆破计数 %d 条", n_meta)
         except Exception:
             log.exception("生命周期任务异常（下轮重试）")
 

@@ -6088,3 +6088,87 @@ def test_r205_log_retention_and_session_purge(client, hdr):
     html = (Path(__file__).resolve().parent.parent / "app" / "static" / "index.html").read_text(encoding="utf-8")
     for anchor in ('id="retDays"', "/api/settings/log-retention", "saveRetention"):
         assert anchor in html, f"index.html 缺 R205 数据保留行 {anchor!r}"
+
+
+# ---------------------------------------------------------------- R206 登录防爆破
+def test_r206_login_bruteforce_guard(client):
+    """v2.2.2 R206（登录防爆破）：源 IP + 邮箱双维度滑动窗口失败计数
+    （15min 内 10 次 → 锁 30min），锁定期内一律 429（正确密码也拒）；成功清零邮箱维度；
+    统一话术「邮箱或密码不对」不泄露账号存在性；meta 计数键由生命周期任务卫生清理。
+
+    测试用 monkeypatch 缩阈值加速；finally 清掉全部 login_fail:* 计数（含 testclient IP 维度），
+    不污染共享会话/后续测试。
+    """
+    import json as _json
+    import time as _time
+    from pathlib import Path
+    from app import auth as A
+    from app.main import store
+
+    old_max = A.LOGIN_FAIL_MAX
+    root = Path(__file__).resolve().parent.parent
+    try:
+        # 1) 双维度计数与锁定（阈值临时缩到 3）
+        A.LOGIN_FAIL_MAX = 3
+        email = "r206-brute@test.local"
+        for _ in range(2):
+            A.login_register_failure(store, "9.9.9.9", email)
+        assert A.login_lock_remaining(store, "9.9.9.9", email) == 0, "未达阈值不应锁"
+        A.login_register_failure(store, "9.9.9.9", email)      # 第 3 次 → 双维度锁定
+        assert A.login_lock_remaining(store, "9.9.9.9", email) > 0, "达阈值应锁定"
+        assert A.login_lock_remaining(store, "8.8.8.8", email) > 0, "邮箱维度与 IP 独立"
+        A.LOGIN_FAIL_MAX = old_max
+
+        # 2) 成功清零：计数在 → 清零 → meta 键消失
+        email2 = "r206-count@test.local"
+        A.login_register_failure(store, "7.7.7.7", email2)
+        assert store.get_meta(A.LOGIN_FAIL_META_PREFIX + email2), "失败应计数"
+        A.login_clear_failures(store, email2)
+        assert store.get_meta(A.LOGIN_FAIL_META_PREFIX + email2) is None, "成功应清零"
+
+        # 3) 窗口过期重置：MAX-1 次后把 window_start 推老 16min → 下次从 1 重计、不锁
+        email3 = "r206-win@test.local"
+        key3 = A.LOGIN_FAIL_META_PREFIX + email3
+        for _ in range(A.LOGIN_FAIL_MAX - 1):
+            A.login_register_failure(store, "6.6.6.6", email3)
+        e = _json.loads(store.get_meta(key3))
+        e["window_start"] = _time.time() - (A.LOGIN_FAIL_WINDOW_S + 60)
+        store.set_meta(key3, _json.dumps(e))
+        A.login_register_failure(store, "6.6.6.6", email3)
+        e2 = _json.loads(store.get_meta(key3))
+        assert e2["n"] == 1 and int(e2.get("lock_until", 0)) == 0, "窗口过期应重计不锁"
+
+        # 4) API 层：统一话术 + 锁定 429（正确密码也拒）
+        email_u = "r206-user@test.local"
+        store.create_user(email_u, A.hash_password("r206-password"), role="user")
+        r1 = client.post("/api/auth/login", json={"email": "r206-nosuch@test.local", "password": "***"})
+        r2 = client.post("/api/auth/login", json={"email": email_u, "password": "***"})
+        assert r1.status_code == 401 and r2.status_code == 401
+        assert r1.json()["detail"] == r2.json()["detail"] == "邮箱或密码不对", "统一话术不泄露账号存在性"
+        # 直接把该邮箱维度置为锁定（不锤 testclient IP 维度，防污染后续测试）
+        for _ in range(2):
+            A.login_register_failure(store, "0.0.0.0", email_u)
+        key_u = A.LOGIN_FAIL_META_PREFIX + email_u
+        e = _json.loads(store.get_meta(key_u) or "{}")
+        e["lock_until"] = _time.time() + 600
+        store.set_meta(key_u, _json.dumps(e))
+        r3 = client.post("/api/auth/login", json={"email": email_u, "password": "***"})
+        assert r3.status_code == 429 and "锁定" in r3.json()["detail"], "锁定期正确密码也须拒"
+
+        # 5) meta 卫生清理：ts 老 24h 删、新鲜的留
+        key_old = A.LOGIN_FAIL_META_PREFIX + "r206-stale"
+        key_fresh = A.LOGIN_FAIL_META_PREFIX + "r206-fresh"
+        store.set_meta(key_old, _json.dumps({"ts": _time.time() - 90000}))
+        store.set_meta(key_fresh, _json.dumps({"ts": _time.time()}))
+        n = store.purge_meta_prefix(A.LOGIN_FAIL_META_PREFIX, 86400)
+        assert n >= 1, "超龄计数应被清"
+        assert store.get_meta(key_old) is None and store.get_meta(key_fresh), "只清超龄键"
+
+        # 6) 结构锚点
+        admin_src = (root / "app" / "admin.py").read_text(encoding="utf-8")
+        assert "login_lock_remaining(store, ip, email_l)" in admin_src, "admin.py 缺 R206 登录守卫接线"
+        main_src = (root / "app" / "main.py").read_text(encoding="utf-8")
+        assert 'purge_meta_prefix("login_fail:"' in main_src, "main.py 缺 R206 meta 卫生清理接线"
+    finally:
+        A.LOGIN_FAIL_MAX = old_max
+        store.purge_meta_prefix(A.LOGIN_FAIL_META_PREFIX, 0)      # 清掉本测试全部计数（含 testclient IP 维度）

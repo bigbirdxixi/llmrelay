@@ -10,6 +10,12 @@
 - 改动面：`app/config.py`（get/set_log_retention_days）+ `app/storage.py`（prune_old_requests 批量删）+ `app/main.py`（_lifecycle_loop + lifespan 接线）+ `app/admin.py`（/api/settings 字段 + 保存端点）+ `app/static/index.html`（数据保留行 + saveRetention）
 - 回归测试 R205（test_r205_log_retention_and_session_purge：批量删 3 旧留 2 新 + 幂等、会话过期删/未过期留、保存回显/400/403、非管理员 403、main+index 结构锚点）
 
+### 新增：登录防爆破（R206，源 IP + 邮箱双维度滑动窗口失败计数 + 锁out）
+- 动机：`/api/auth/login` 公开入口零防护，密码可无限撞库（admin 全权账号风险）；resend-verify 早有限频，登录没有
+- 现语义：登录失败在 meta 表按「源 IP」与「邮箱」两个维度各记一份滑动窗口计数（15min 窗口 10 次 → 锁 30min，常量在 `app/auth.py`）；锁定期内该源一律 429（**正确密码也拒**，剩余分钟数回显）；登录成功清零邮箱维度计数；失败话术统一「邮箱或密码不对」（不泄露账号存在性，与现状一致）；计数 meta 键由 R205 生命周期任务 24h 卫生清理（`purge_meta_prefix`），不无限堆积。源 IP 取 `request.client.host`（反代 + uvicorn proxy headers 场景即 XFF 末位受信值，与日志 client_ip 同口径）
+- 改动面：`app/auth.py`（LOGIN_FAIL_* 常量 + lock_remaining/register_failure/clear_failures 三 helper）+ `app/admin.py`（auth_login 守卫 8 行）+ `app/storage.py`（delete_meta + purge_meta_prefix）+ `app/main.py`（生命周期任务挂 meta 清理）
+- 回归测试 R206（test_r206_login_bruteforce_guard：双维度计数/达阈值锁/邮箱维度独立于 IP、成功清零、窗口过期重置、API 统一话术（不存在 vs 错密码同文）+ 锁定 429 正确密码也拒、meta 卫生清理只删超龄键、admin/main 结构锚点；finally 清全部测试计数不污染共享会话）
+
 ## [2.2.1] - 2026-12-07
 
 ### 修复：邮件确认链接缺反向代理子路径前缀（R203，base_path 拼接 + mail.base_url 覆盖）

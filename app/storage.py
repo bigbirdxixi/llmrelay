@@ -9,6 +9,7 @@ import io
 import json
 import sqlite3
 import threading
+import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -1140,6 +1141,30 @@ class Store:
                 "INSERT INTO meta (key, value) VALUES (?,?) "
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, value))
             self._conn.commit()
+
+    def delete_meta(self, key: str) -> None:
+        with self._lock:
+            self._conn.execute("DELETE FROM meta WHERE key = ?", (key,))
+            self._conn.commit()
+
+    def purge_meta_prefix(self, prefix: str, max_age_s: int = 86400) -> int:
+        """v2.2.2 R206：清理 meta 中指定前缀下「值 JSON 的 ts 字段」超过 max_age_s 的键
+        （防爆破计数器的卫生清理；值无 ts 的键不动）。返回删除条数。"""
+        now = int(time.time())
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT key, value FROM meta WHERE key LIKE ?", (prefix + "%",)).fetchall()
+            n = 0
+            for k, v in rows:
+                try:
+                    ts = int(json.loads(v or "{}").get("ts", 0))
+                except (ValueError, TypeError, AttributeError):
+                    continue
+                if now - ts >= max_age_s:
+                    self._conn.execute("DELETE FROM meta WHERE key = ?", (k,))
+                    n += 1
+            self._conn.commit()
+            return n
 
     def get_user(self, user_id: int) -> dict | None:
         with self._lock:

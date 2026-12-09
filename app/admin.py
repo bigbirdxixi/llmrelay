@@ -1675,7 +1675,18 @@ async def auth_resend_verify(request: Request):
 async def auth_login(request: Request):
     body = await request.json() if await request.body() else {}
     store = request.app.state.store
-    user = A.login(store, str(body.get("email") or ""), str(body.get("password") or ""))
+    # v2.2.2 R206 登录防爆破：源 IP + 邮箱双维度滑动窗口计数，锁定期内一律拒绝；成功清零
+    ip = request.client.host if request.client else ""
+    email_l = str(body.get("email") or "").strip().lower()
+    remain = A.login_lock_remaining(store, ip, email_l)
+    if remain:
+        raise HTTPException(429, f"登录失败次数过多，已临时锁定，请 {remain // 60 + 1} 分钟后再试。")
+    try:
+        user = A.login(store, str(body.get("email") or ""), str(body.get("password") or ""))
+    except HTTPException:
+        A.login_register_failure(store, ip, email_l)
+        raise
+    A.login_clear_failures(store, email_l)
     token = A.new_session_token()
     store.create_session(user["id"], token, A.session_expiry(), request.headers.get("user-agent", ""))
     resp = JSONResponse({"ok": True, "user": A.public_user(user)})
