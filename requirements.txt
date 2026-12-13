@@ -10,5 +10,7 @@ psycopg[binary]>=3.1
 # v2.2.3 R212：/v1/live WebSocket 透传隧道（Google Live API BidiGenerateContent 会话中继）。
 # aiohttp = ws 客户端；aiohttp-socks = 平台 proxy=socks5h 出口（8800 开发机形态）。
 # 同为装着不用零成本：不建 live 平台/不连 /v1/live 时零开销
+# websockets = Live 中继上游 ws 客户端（原生支持 proxy=socks5h/http，修复 aiohttp+socks5h 收帧 Bug）
 aiohttp>=3.9
 aiohttp-socks>=0.7
+websockets>=17.0

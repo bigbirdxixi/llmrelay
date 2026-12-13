@@ -13,7 +13,9 @@
 - 计费 v1 = 只记日志（会话结束打 user/model/平台/key idx/时长/帧 in-out/关闭原因），音频 token 价格表留 R213
 - 新依赖：`aiohttp`（ws 客户端）+ `aiohttp-socks`（平台 proxy=socks5h 出口，8800 开发机形态；生产直连 Google 时装着不用零成本，psycopg3 先例）；aiohttp 3.14 兼容处理（WSMsg→WSMsgType、ClientWebSocketResponse.state 移除）
 - socks5h 代理修复（8800 形态实测暴露）：python_socks 的 parse_proxy_url（ProxyConnector.from_url 底层）只认 socks5/socks4/http 三个 scheme——平台惯用的 `socks5h://`（httpx 系约定，h=远端 DNS）走 from_url 直接抛 "Invalid scheme component"；新增 `_proxy_connector` 手工拆 URL：socks5h = SOCKS5 + rdns=True（远端 DNS）、socks5 = rdns 不设、http/socks4 等仍走 from_url
+- 上游 ws 客户端 aiohttp → websockets（R212 实测双重 bug 的根治）：aiohttp/aiohttp-socks 组合经 socks5h 代理连 Google Live 时 `ws_connect` 成功但 `receive()` 永久挂死（3.13/3.14 均复现，45–60s 无任何帧；websockets 17 同代理 1.4s 收到 setupComplete）——上游侧改用 `websockets.asyncio.client.connect(proxy=...)`（原生 socks5h/http 支持，去掉 aiohttp-socks 依赖），aiohttp 仅保留 HTTP 路由层；requirements 增 `websockets>=17.0`
 - 连接阶段限时（静默黑洞修复）：上游开局 `ws_connect` 原无总超时（ClientSession total=None），代理出口对 Google Live 路径静默 drop 时会话永久无帧；`RELAY_LIVE_CONNECT_TIMEOUT_S`（缺省 45s/次）包 `asyncio.wait_for`，3 次全超时仍发 1011 + `relay_connect_failed: 上游 Live 连接超时` JSON 帧（排障指引见 OPS §4 Live 节）
+- Live 协议修正（实测）：Google Live 要求客户端**先发** `{"setup": {"model": "models/..."}}` 帧（服务器才回 setupComplete；老客户端不发 setup 会静默挂起）；模型字符串用 `models/<模型名>` 前缀（含 `-latest` 滚动别名）；setupComplete 前禁止发 RealtimeInput；`{"setup": ..., "config": {...}}` 顶层 config 字段会被 Google 以 1007 拒绝（audioConfig 应在 setup 内或随 genai SDK 参数传递）
 - base_path：WS 端点不过 http 中间件——子路径部署客户端连 `ws://host/v1/live`（不带前缀）；生产 nginx 已剥前缀两种形态都通；反代需 ws 头 + read_timeout ≥ 空闲超时（OPS §4/§9）
 - 回归测试 R212（test_r212_live_ws_bridge：进程内假 Google Live 上游 aiohttp web ws + 全路径断言）
 
