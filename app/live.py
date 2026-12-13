@@ -191,25 +191,36 @@ async def _bridge(ws, up_ws, up, kidx: int, user: dict, client_model: str,
     async def pump_c2u() -> None:
         """客户端 → 上游（Live 协议 JSON 文本帧；二进制帧关闭——音频须 base64 进 RealtimeInput）。"""
         while True:
-            msg = await ws.receive()
+            try:
+                msg = await ws.receive()
+            except Exception as e:
+                log.warning("live c2u recv error: %s", type(e).__name__)
+                state_box["close_reason"] = "client recv error"
+                with suppress(Exception):
+                    await ws.close(code=1011, reason="客户端接收异常")
+                break
             mtype = msg.get("type")
             log.debug("live c2u recv type=%s", mtype)
             if mtype == "websocket.connect":
-                # TestClient（ASGI 模拟）首个 receive = connect 消息（真实 uvicorn 握手期已被框架消化，
-                # 生产不会出现）——直接继续，不当作数据/断开处理
                 continue
             if mtype == "websocket.receive":
                 if msg.get("text") is not None:
                     state_box["last"] = time.time()
                     state_box["in"] += 1
-                    await up_ws.send(msg["text"])
+                    try:
+                        await up_ws.send(msg["text"])
+                    except Exception as e:
+                        log.warning("live c2u send error: %s", type(e).__name__)
+                        state_box["close_reason"] = "upstream send error"
+                        with suppress(Exception):
+                            await ws.close(code=1011, reason="发送上游异常")
+                        break
                     log.debug("live c2u forwarded %d bytes", len(msg["text"]))
                 elif msg.get("bytes") is not None:
                     state_box["close_reason"] = "binary frame（Live 协议只收 JSON 文本帧）"
                     await ws.close(code=1003, reason="Live 协议为 JSON 文本帧：音频请 base64 进 RealtimeInput")
                     return
-                continue  # 数据帧转发后继续等下一帧（不是 return——泵要一直活到会话结束）
-            # websocket.disconnect
+                continue
             state_box["close_reason"] = "client disconnect"
             log.debug("live c2u client disconnect")
             return
@@ -229,6 +240,8 @@ async def _bridge(ws, up_ws, up, kidx: int, user: dict, client_model: str,
             except Exception as e:
                 log.warning("live u2c upstream error: %s", type(e).__name__)
                 state_box["close_reason"] = "upstream error"
+                with suppress(Exception):
+                    await ws.close(code=1011, reason="上游异常断开")
                 break
 
             if isinstance(raw, bytes):

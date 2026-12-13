@@ -17,6 +17,7 @@
 - 连接阶段限时（静默黑洞修复）：上游开局 `ws_connect` 原无总超时（ClientSession total=None），代理出口对 Google Live 路径静默 drop 时会话永久无帧；`RELAY_LIVE_CONNECT_TIMEOUT_S`（缺省 45s/次）包 `asyncio.wait_for`，3 次全超时仍发 1011 + `relay_connect_failed: 上游 Live 连接超时` JSON 帧（排障指引见 OPS §4 Live 节）
 - Live 协议修正（实测）：Google Live 要求客户端**先发** `{"setup": {"model": "models/..."}}` 帧（服务器才回 setupComplete；老客户端不发 setup 会静默挂起）；模型字符串用 `models/<模型名>` 前缀（含 `-latest` 滚动别名）；setupComplete 前禁止发 RealtimeInput；`{"setup": ..., "config": {...}}` 顶层 config 字段会被 Google 以 1007 拒绝（audioConfig 应在 setup 内或随 genai SDK 参数传递）
 - base_path：WS 端点不过 http 中间件——子路径部署客户端连 `ws://host/v1/live`（不带前缀）；生产 nginx 已剥前缀两种形态都通；反代需 ws 头 + read_timeout ≥ 空闲超时（OPS §4/§9）
+- 桥接异常向客户端发 close（R212 修复(4)，根治 1006）：`pump_u2c`/`pump_c2u` 捕获非 `ConnectionClosed` 异常（代理抖动/SSL/网络瞬断等）原只 `break`、不发 close 帧 → 客户端收 1006 异常关闭；现补 `await ws.close(code=1011, reason=...)`，客户端收清晰 `1011 upstream error / client recv error / upstream send error` 且日志含 `close_reason`，排障零盲区
 - 回归测试 R212（test_r212_live_ws_bridge：进程内假 Google Live 上游 aiohttp web ws + 全路径断言）
 
 ### 新增：地域访问地图双视图（R211，世界地图为默认 / 中国视图可切换，国家级着色 + 全球城市热点 + 国家下钻）
