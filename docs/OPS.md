@@ -441,7 +441,16 @@ ws.onmessage = e => { /* setupComplete / serverContent …（Google Live 协议�
   （音频 token 价格表留后续版本）。
 - 环境变量（可省）：`RELAY_LIVE_IDLE_TIMEOUT_S`（缺省 600，会话空闲主动关；nginx 侧 read_timeout 要 ≥ 它）；
   `RELAY_LIVE_WS_HEARTBEAT`（缺省 60，上游 ws 心跳）；`RELAY_LIVE_WS_URL`（缺省 Google BidiGenerateContent，
-  测试注假上游用）。
+  测试注假上游用）；`RELAY_LIVE_CONNECT_TIMEOUT_S`（缺省 45，上游开局握手限时——3 次全超时仍发
+  1011 JSON 错误帧 relay_connect_failed，不留无帧静默黑洞）。
+- 平台 proxy=socks5h 出口（开发机形态）：`_proxy_connector` 按 socks5h=SOCKS5+rdns（远端 DNS）
+  手工构造 aiohttp_socks connector（python_socks 的 from_url 只认 socks5/socks4/http，socks5h://
+  直接 from_url 会报 Invalid scheme component——已内置处理，平台照填 socks5h:// 即可）。
+- 排障「连上 /v1/live 后长时间无任何帧」：连接阶段已限时（上条），3×`RELAY_LIVE_CONNECT_TIMEOUT_S`
+  后会收到 1011 + `relay_connect_failed: 上游 Live 连接超时`。该错误多为**平台代理出口节点到
+  Google Live 路径的静默 drop**（同代理到 Google 其他路径正常、唯独 Live wss 路径挂起）——
+  换 Clash 节点 / 清平台 proxy 直连对照一次即可定位；上游 key 无效时也会在此处表现为 401/403
+  快速失败（会带冷却记录，请求日志可见）。
 - base_path：WS 端点不走 http 中间件——子路径部署客户端连 `ws://host/v1/live`（不带 /llmrelay 前缀）；
   生产 nginx location 剥前缀后两种形态都通（§4 ws 节）。
 

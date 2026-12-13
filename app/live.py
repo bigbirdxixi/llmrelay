@@ -66,6 +66,18 @@ def _proxy_connector(proxy_url: str):
     if p.scheme in ("socks5", "socks5h"):
         return ProxyConnector(host=p.hostname, port=p.port, proxy_type=python_socks.ProxyType.SOCKS5, username=user, password=pwd, rdns=(p.scheme == "socks5h"))
     return ProxyConnector.from_url(proxy_url)  # http/socks4 等保持 from_url
+def _connect_timeout() -> float:
+    """上游开局（ws_connect 握手）限时（RELAY_LIVE_CONNECT_TIMEOUT_S，缺省 45s）。
+
+    缺 total=None 的 ClientSession 下，上游握手挂死（代理节点静默丢包 / Google Live
+    路径对某些出口 IP 静默 drop）会让会话永久静默——连接阶段必须限时，3 次全超
+    后仍发 1011 JSON 错误帧（relay_connect_failed），不留无帧黑洞。"""
+    try:
+        return float(os.getenv("RELAY_LIVE_CONNECT_TIMEOUT_S") or 45)
+    except ValueError:
+        return 45.0
+
+
 def _ws_heartbeat() -> float:
     """上游 ws 客户端心跳间隔（缺省 60s；RELAY_LIVE_WS_HEARTBEAT=0 关闭心跳）。"""
     try:
@@ -148,9 +160,14 @@ async def handle(websocket, state) -> None:
             ups = None
             for attempt in range(3):
                 try:
-                    ups = await sess.ws_connect(url + sep + "key=" + quote(key),
-                                               heartbeat=_ws_heartbeat())
-                    break
+                    try:
+                        ups = await asyncio.wait_for(
+                            sess.ws_connect(url + sep + "key=" + quote(key),
+                                              heartbeat=_ws_heartbeat()),
+                            _connect_timeout())
+                        break
+                    except asyncio.TimeoutError:
+                        last_err = "上游 Live 连接超时（" + str(int(_connect_timeout())) + "s/次，共 3 次）——查平台代理出口节点"
                 except Exception as e:
                     last_err = f"{type(e).__name__}: {e}"
                     # 鉴权类错误（401/403）：记冷却（下次会话换 key）；连接类错误也重试下一把
