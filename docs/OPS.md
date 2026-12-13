@@ -191,6 +191,24 @@ location / {
 **Caddy**（[`deploy/caddy.Caddyfile`](deploy/caddy.Caddyfile)，Let's Encrypt 自动续签）：
 `reverse_proxy 127.0.0.1:8800` + `flush_interval -1`（流式关键）+ `read/write_timeout 600s`。
 
+**/v1/live WebSocket（v2.2.3 R212）**：上面的 location 需为 `/v1/live` 加 ws 升级头，且
+`proxy_read_timeout` ≥ 会话空闲超时（`RELAY_LIVE_IDLE_TIMEOUT_S` 缺省 600s），否则 nginx
+会先于中转断空闲会话：
+
+```nginx
+location /v1/live {                 # 子路径部署写 /llmrelay/v1/live（nginx 已剥前缀）
+    proxy_pass http://127.0.0.1:8800;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_read_timeout 700s;        # > 600s 空闲超时（调大 RELAY_LIVE_IDLE_TIMEOUT_S 时同步调）
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+}
+```
+
+WS 端点不走 base_path http 中间件（见 §9）：`location` 路径 = 实际到达网关的 `/v1/live`。
+
 **子目录部署（/llmrelay）**：对外 `https://域名/llmrelay/v1` 时三选一——`.env` 里
 `RELAY_BASE_PATH=/llmrelay`（设了环境变量控制台该项被锁定）/ 控制台「设置 → 访问路径」/ 改 `config/settings.json`。
 保存立即生效不用重启；前端自动推前缀。
@@ -378,7 +396,57 @@ docker compose build && docker compose up -d
 | `psql` 命令找不到（apt 已卸载） | `docker exec relay-pg psql -U postgres …` | 一切 PG 管理走容器内 psql |
 | 客户端 404 `/v1/...` | 核对 base_path 前缀（`RELAY_BASE_PATH`/`settings.json`）与反代 `location` | URL 类投诉先核前缀 |
 
+## 9. Live 实时对话中继（/v1/live，v2.2.3 R212）
+
+Google Live API（BidiGenerateContent）是有状态双向 WebSocket 长会话：语音进 → 语音/文本出。
+/v1/live 只做 **鉴权 + 模型路由 + key 钉定 + 透传**（零缓冲），客户端直接讲 Google Live JSON 协议。
+
+**接入三步**：
+1. 平台：Google（AI Studio / Gemini API）平台已建好。国内服务器直连 Google 不通时，平台编辑页
+   「代理」栏填出口代理（`http://127.0.0.1:10808` / `socks5h://…`，只对这一平台生效；
+   8800 开发机形态 = 本机 socks5h，生产新加坡直连无代理）。
+2. 模型：平台模型清单里登记 Live 模型名（= AI Studio 模型页名字），例：
+   Gemini 2.5 Flash Native Audio Dialog = `gemini-2.5-flash-native-audio-preview-12-2025`
+   （滚动别名 `gemini-2.5-flash-native-audio-latest`；`gemini-live-*` 是文本音轨版，能力边界不同）。
+   模型行「类型」列选「Live 实时对话」（不选也能跑：探测按名字签名 native-audio / live- 自动
+   回填 live 类型且不误删；chat 端点误用 live 模型会 400 指路 /v1/live）。
+3. 客户端连接：`wss://host/v1/live?model=<聚合或平台模型>` + 鉴权（二选一）：
+   - SDK/Node：`Authorization: Bearer <你的下游 key>` 头
+   - 浏览器（WebSocket 设不了握手头）：查询参数 `&key=YOUR_KEY`
+
+**最小示例（Node）**：
+```js
+const ws = new WebSocket("wss://relay.example.com/v1/live?model="
+  + "gemini-2.5-flash-native-audio-preview-12-2025&key=" + "YOUR_KEY");
+ws.onopen = () => ws.send(JSON.stringify({ setup: { model: "gemini-2.5-flash-native-audio-preview-12-2025" } }));
+ws.onmessage = e => { /* setupComplete / serverContent …（Google Live 协议帧） */ };
+```
+
+**会话关闭码**：
+
+| code | 含义 |
+|------|------|
+| 4401 | 缺 key / 无效 / 已吊销或过期 |
+| 4404 | 模型未登记（或全在冷却） |
+| 4406 | 模型类型不是 live / 平台不是 Google |
+| 4400 | 缺 ?model / 无可用上游 key |
+| 1011 | 上游 Live 连接失败（先收一帧 JSON 错误：`relay_connect_failed` / `relay_proxy`） |
+| 1000 | 正常结束 / 空闲超时（reason 含「空闲超时」） |
+
+**行为要点**：
+- key 钉定：会话开局选一次上游 key（走 next_key 分级冷却），会话内不轮换；上游 401/403 记冷却，
+  下次会话换 key。
+- 断连 = 会话结束（音频不可重传，无 GBN/续传）；任一侧关闭 → 转告另一侧。
+- 计费 v1 = 只记日志：relay 日志「live 会话结束 [平台] user=… model=… key#N dur=…s 帧 in/out/close=…」
+  （音频 token 价格表留后续版本）。
+- 环境变量（可省）：`RELAY_LIVE_IDLE_TIMEOUT_S`（缺省 600，会话空闲主动关；nginx 侧 read_timeout 要 ≥ 它）；
+  `RELAY_LIVE_WS_HEARTBEAT`（缺省 60，上游 ws 心跳）；`RELAY_LIVE_WS_URL`（缺省 Google BidiGenerateContent，
+  测试注假上游用）。
+- base_path：WS 端点不走 http 中间件——子路径部署客户端连 `ws://host/v1/live`（不带 /llmrelay 前缀）；
+  生产 nginx location 剥前缀后两种形态都通（§4 ws 节）。
+
 ---
 
-*变更：R202（2026-12-04）——compose 内置 PG sidecar 编排（with-postgres）；本手册增 §3.1 sidecar 段、§5.4 WSL 本地验证 PG、§8 生产 PG 行。
+*变更：R212（2026-12-13）——本手册增 §9 Live 实时对话中继（/v1/live）+ §4 WebSocket 反代节。
+R202（2026-12-04）——compose 内置 PG sidecar 编排（with-postgres）；本手册增 §3.1 sidecar 段、§5.4 WSL 本地验证 PG、§8 生产 PG 行。
 R201（2026-12-04）——合并 `DEPLOY.md` + `docs/pg-cutover-runbook.md` 为本手册，两文件删除。*

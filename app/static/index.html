@@ -1657,7 +1657,7 @@ function renderModelReasoning(){
     const opts = MR_OPTS.map(([k,l]) => `<option value="${k}" ${pol === k ? "selected" : ""}>${l}</option>`).join("");
     const fopts = OFF_FIELDS.map(([k,l]) => `<option value="${k}" ${fld === k ? "selected" : ""}>${l}</option>`).join("");
     const k = S.editKind[m] || "";
-    const kopts = [["","聊天（默认）"],["image","图像模型"],["video","视频模型"],["audio_tts","音频 TTS"],["audio_trans","音频转写"],["embedding","embedding 模型"]]
+    const kopts = [["","聊天（默认）"],["image","图像模型"],["video","视频模型"],["audio_tts","音频 TTS"],["audio_trans","音频转写"],["embedding","embedding 模型"],["live","Live 实时对话"]]
       .map(([v,l]) => `<option value="${v}" ${k === v ? "selected" : ""}>${l}</option>`).join("");
     // v2.1.0 R156/R159 + v2.1.1 R177 → v2.1.2 R182：单列「价格规则」下拉（替代行内 5 个价格输入）；
     // 值存 S.editRule[裸模型名]（规则名），保存平台时随 extra.model_pricing_rule 提交；选项 = S.pricingRules（当前租户规则名）
@@ -2174,7 +2174,7 @@ function finishProbe(ev){
     parts.push(`<div class="pv-note">⚠ 疑似瞬时故障已保留 ${ev.transient.length} 个：${ev.transient.map(esc).join("、")}</div>`);
   if(ev.gen && ev.gen.length){
     const gk = ev.gen.filter(x=>x.kind);
-    const KLBL = {image:"图像",video:"视频",audio_tts:"音频TTS",audio_trans:"音频转写",embedding:"embedding"};
+    const KLBL = {image:"图像",video:"视频",audio_tts:"音频TTS",audio_trans:"音频转写",embedding:"embedding",live:"Live"};
     parts.push(`<div class="pv-note">◈ ${ev.gen.length} 个生成类/embedding 模型（图像/视频/音频/embedding，已保留——chat 端点转发不了，需走上游专用端点）：${ev.gen.map(x=>esc(x.model)).join("、")}${gk.length ? `<br>已自动分类 ${gk.length} 个（${gk.map(x=>esc(x.model)+"→"+KLBL[x.kind]).join("、")}），配置后即可用 /v1/images /v1/videos /v1/audio /v1/embeddings 端点直接调用；其余需到平台编辑页模型行「类型」列手动选。` : "（未识别出端点签名，请到平台编辑页模型行「类型」列手动选）"}</div>`);
   }
   if(!parts.length && !ev.cancelled && !ev.connect_fail && !ev.key_error)

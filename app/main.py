@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -26,6 +26,7 @@ from .crypto import KeyCipher, resolve_master_secret
 from .tenants import (TenantRegistries, has_encrypted_tenant_files,
                       migrate_one_tenant_file, migrate_tenant_files)
 from .gateway import Gateway, UpstreamError, error_response, new_request_id
+from . import live as live_mod
 from .registry import Registry
 from .db import open_store
 
@@ -454,15 +455,17 @@ async def embeddings(request: Request):
 #   同走多 key 轮换，本地校验 4xx / 上游错误记请求日志
 # 产物/字节数抓进请求日志 output_info；上游 4xx/5xx 记 error 行后透传错误给客户端。
 #
-# 模型类型（extra.model_kind：模型名 -> image|video|audio_tts|audio_trans|embedding）：
+# 模型类型（extra.model_kind：模型名 -> image|video|audio_tts|audio_trans|embedding|live）：
 # - 生成类/embedding 端点：模型标了别的类型 → 400 提示正确端点（严格模式，配置即事实来源）；
-# - 聊天端点：生成类/embedding 模型误入 chat → 400 提示改用对应端点（不再让上游回费解的 4xx）。
-
+# - 聊天端点：生成类/embedding/live 模型误入 chat → 400 提示改用对应端点（live 走 /v1/live WebSocket，R212）；
+# - live（v2.2.3 R212）：Google Live API 实时音视频对话（BidiGenerateContent），仅 /v1/live 服务，
+#   chat/embedding 等 REST 端点都不服务（探测按 live 跳过不误删）。
 _GEN_KIND_LABEL = {"image": "图像", "video": "视频", "audio_tts": "音频合成(TTS)",
-                   "audio_trans": "音频转写", "embedding": "embedding"}
+                   "audio_trans": "音频转写", "embedding": "embedding",
+                   "live": "Live 实时对话"}
 _GEN_KIND_ENDPOINT = {"image": "/v1/images", "video": "/v1/videos",
                       "audio_tts": "/v1/audio（JSON 请求体）", "audio_trans": "/v1/audio（multipart 带 file）",
-                      "embedding": "/v1/embeddings"}
+                      "embedding": "/v1/embeddings", "live": "/v1/live（WebSocket 透传，?model= + Bearer 或 ?key=）"}
 # 请求 kind -> model_kind 值
 _REQ_KIND_MAP = {"images": "image", "videos": "video", "audio_speech": "audio_tts",
                  "audio_trans": "audio_trans", "embeddings": "embedding"}
@@ -757,6 +760,17 @@ async def audio_flat(request: Request):
         else "audio_speech"
     return await _generate_endpoint(request, kind)
 # ---------------------------------------------------------------- Anthropic 兼容入口
+@app.websocket("/v1/live")
+async def live_ws(websocket: WebSocket):
+    """v2.2.3 R212：Google Live API WebSocket 透传隧道（BidiGenerateContent 会话中继）。
+
+    用法：ws(s)://host/v1/live?model=<聚合或平台模型>（鉴权：Authorization Bearer 头或 ?key= 查询参数）。
+    客户端直接讲 Google Live JSON 协议；llmrelay 只做鉴权/模型路由/key 钉定/透传（计费 v1 = 日志）。
+    注意：WS 端点不过 base_path 中间件——子路径部署客户端连 ws://<host>/v1/live（不带前缀）；
+    生产 nginx 已剥 /llmrelay 前缀，两种形态都通。"""
+    await live_mod.handle(websocket, websocket.app.state)
+
+
 @app.post("/v1/messages")
 async def messages(request: Request):
     return await _handle(request, "anthropic", "messages")

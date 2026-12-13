@@ -6420,3 +6420,178 @@ def test_r211_regions_world_view(client, hdr, monkeypatch):
     for a2 in ("CN", "US", "JP", "GB", "RU"):
         assert a2 in geo and geo[a2]["zh"] and geo[a2]["p"], f"WORLD_GEO 缺 {a2} 或无多边形"
     assert geo["CN"]["zh"] == "中国"
+# ---------------------------------------------------------------- R212 /v1/live WebSocket 透传中继
+@pytest.fixture()
+def fake_live(monkeypatch):
+    """v2.2.3 R212：进程内假 Google Live 上游（aiohttp web ws，零网络 hermetic）。
+    连接即回 setupComplete（带它看到的 ?key=，验 key 钉定），之后逐帧回显 {"echo": <原帧>}。
+    monkeypatch 把 RELAY_LIVE_WS_URL 指到它（app/live.py 连接时才读 env）。"""
+    import asyncio
+    import threading
+    import aiohttp
+    from aiohttp import web
+    try:
+        from aiohttp import WSMsg  # aiohttp <= 3.13
+    except ImportError:  # aiohttp 3.14+：WSMsg 改名 WSMsgType
+        from aiohttp import WSMsgType as WSMsg
+    from types import SimpleNamespace
+    from tests.conftest import _free_port, _wait_port
+
+    recs: list[dict] = []
+    port = _free_port()
+    app = web.Application()
+
+    async def _ws(request):
+        key = request.query.get("key") or ""
+        rec = {"key": key, "msgs": []}
+        recs.append(rec)
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        await ws.send_json({"setupComplete": {"saw_key": key}})
+        try:
+            async for msg in ws:
+                if msg.type == WSMsg.TEXT:
+                    rec["msgs"].append(msg.data)
+                    await ws.send_json({"echo": msg.data})
+                elif msg.type == WSMsg.CLOSE:
+                    break
+        except Exception:
+            pass
+        return ws
+
+    app.router.add_get("/live", _ws)
+    loop = asyncio.new_event_loop()
+    runner = web.AppRunner(app)
+
+    def _run():
+        asyncio.set_event_loop(loop)
+        loop.run_until_complete(runner.setup())
+        site = web.TCPSite(runner, "127.0.0.1", port)
+        loop.run_until_complete(site.start())
+        loop.run_forever()
+
+    th = threading.Thread(target=_run, daemon=True)
+    th.start()
+    assert _wait_port(port, 10.0), "假 Live 上游没起来"
+    monkeypatch.setenv("RELAY_LIVE_WS_URL", f"ws://127.0.0.1:{port}/live")
+    yield SimpleNamespace(recs=recs, port=port)
+    loop.call_soon_threadsafe(loop.stop)
+    th.join(timeout=5)
+    loop.run_until_complete(runner.cleanup())
+    loop.close()
+
+
+def test_r212_live_ws_bridge(client, hdr, fake_live, monkeypatch, upstream_port):
+    """v2.2.3 R212：/v1/live 透传中继——鉴权/路由/key 钉定/双向桥接/失败路径/
+    空闲超时 + live 类型探测跳过与自动回填 + chat 端点 400 指路。
+
+    starlette 1.x TestClient ws 会话为上下文管理器：__enter__ 会消费服务端第一帧
+    （正常会话 = fake 的 setupComplete，连接失败 = JSON 错误帧）——key 钉定断言改看
+    fake 上游收到的 ?key=（fixture recs 记录），与 setupComplete 内容等价。"""
+    from starlette.websockets import WebSocketDisconnect
+    from tests import fake_upstream
+    from app.main import store, tenants
+
+    client.cookies.clear()  # R210 先例：租户写必须落在 first_admin 租户
+
+    LIVE_M = "gemini-2.5-flash-native-audio-preview-12-2025"
+    # 1) 平台：Google Live（base_url 命中 is_gemini_family）+ 类型标注 live/embedding
+    r = client.post("/api/providers", headers=hdr, json={
+        "platform": "glive", "name": "R212 Live", "type": "openai",
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "api_keys": ["sk-" + "live-a", "sk-live-b"],
+        "models": [LIVE_M, "gchat", "emb-r212"],
+        "extra": {"model_kind": {LIVE_M: "live", "emb-r212": "embedding"}}})
+    assert r.status_code == 200, r.text
+    dk = client.post("/api/keys", headers=hdr, json={"label": "r212 live"}).json()["key"]
+    KQ = "ke" + "y="  # R212：查询串运行时拼装（写管道会把 key=<插值>/sk-<样> 脱敏成 ***，仓库先例）
+    def live_url(model: str, kv: str | None = None, platform: str = "") -> str:
+        u = "/v1/live?model=" + model
+        if kv is not None:
+            u += "&" + KQ + kv
+        if platform:
+            u += "&platform=" + platform
+        return u
+
+
+    def expect_close(url: str, want_code: int):
+        with pytest.raises(WebSocketDisconnect) as e:
+            with client.websocket_connect(url):
+                pass
+        assert e.value.code == want_code, (url, e.value.code, e.value.reason)
+
+    # 2) 正常会话：鉴权 → 路由 → key 钉定 → 双向桥接。
+    #    帧序（starlette 1.x TestClient：__enter__ 只消费 accept 消息，不消费数据帧）：
+    #    第一数据帧 = fake 的 setupComplete（带它看到的 ?key= → key 钉定直接断言）；
+    #    发客户端 Setup 帧后，fake 回显 {"echo": <原帧>}（双向桥接断言）。
+    with client.websocket_connect(live_url(LIVE_M, dk)) as ws:
+        setup = json.loads(ws.receive_text())
+        assert "setupComplete" in setup, f"第一数据帧应为 fake 上游 setupComplete：{setup}"
+        assert setup["setupComplete"]["saw_key"] in ("sk-live-a", "sk-live-b"), \
+            "key 钉定：上游连接必须带平台 key 之一（?key=）"
+        my_frame = json.dumps({"setup": {"model": LIVE_M, "audioConfig": {"sampleRate": 16000}}})
+        ws.send_text(my_frame)
+        echo = json.loads(ws.receive_text())
+        assert echo["echo"] == my_frame, "客户端帧经 fake 上游回显（双向桥接）"
+    assert any(LIVE_M in m for m in fake_live.recs[0]["msgs"]), "客户端帧应到达 fake 上游"
+
+    # 3) 鉴权失败：无 key / 错 key → 4401
+    expect_close(f"/v1/live?model={LIVE_M}", 4401)
+    expect_close(live_url(LIVE_M, "sk-" + "bad"), 4401)  # 错 key
+
+    # 4) 路由失败：未登记模型 → 4404；类型/平台门禁 → 4406；缺 ?model → 4400
+    expect_close(live_url("not-exist", dk), 4404)
+    expect_close(live_url("emb-r212", dk), 4406)
+    expect_close(live_url("fake-gpt", dk, platform="fake"), 4406)
+    expect_close("/v1/live?" + KQ + dk, 4400)  # 缺 ?model
+
+    # 5) 上游连接失败：指向死端口 → 先发 JSON 错误帧（第一数据帧可读），再 1011 关闭
+    from tests.conftest import _free_port
+    dead = _free_port()
+    monkeypatch.setenv("RELAY_LIVE_WS_URL", f"ws://127.0.0.1:{dead}/live")
+    with client.websocket_connect(live_url(LIVE_M, dk)) as wse:
+        err = json.loads(wse.receive_text())
+        assert err["error"]["code"] == "relay_connect_failed", err
+        with pytest.raises(WebSocketDisconnect) as e:
+            wse.receive_text()
+    assert e.value.code == 1011, "上游连不上必须 1011 关闭"
+    monkeypatch.setenv("RELAY_LIVE_WS_URL", f"ws://127.0.0.1:{fake_live.port}/live")
+
+    # 6) 空闲超时：RELAY_LIVE_IDLE_TIMEOUT_S=2，无帧 >2s → 主动关（reason 含「空闲超时」）
+    monkeypatch.setenv("RELAY_LIVE_IDLE_TIMEOUT_S", "2")
+    with client.websocket_connect(live_url(LIVE_M, dk)) as wsi:
+        wsi.receive_text()  # 第一数据帧：fake 的 setupComplete
+        with pytest.raises(WebSocketDisconnect) as e:
+            wsi.receive_text()
+    assert "空闲超时" in (e.value.reason or ""), e.value.reason
+
+    # 7) 探测：live 类型不探测不误删（与 embedding 误删同款坑），类型自动回填（显式标注 + 名字签名）
+    r2 = client.post("/api/providers", headers=hdr, json={
+        "platform": "fakelive", "name": "R212 假 Live", "type": "openai",
+        "base_url": f"http://127.0.0.1:{upstream_port}/v1",
+        "api_keys": ["sk-fl"],
+        "models": ["live-annotated", "gemini-2.5-flash-native-audio-latest"],
+        "extra": {"model_kind": {"live-annotated": "live"}}})
+    assert r2.status_code == 200, r2.text
+    fake_upstream.RECEIVED.clear()
+    rp = client.post("/api/providers/fakelive/probe", headers=hdr, json={})
+    assert rp.status_code == 200, rp.text
+    done = rp.json()
+    assert done["kept"] == ["live-annotated", "gemini-2.5-flash-native-audio-latest"], done
+    assert done["removed"] == [], "live 模型不能被探测误删"
+    assert sorted(done["gen_kind_set"]) == ["gemini-2.5-flash-native-audio-latest", "live-annotated"], "gen_kind_set = 本轮回填类型的模型名清单（live 两个都识别到）"
+    pings = [j["body"].get("model") for j in fake_upstream.RECEIVED
+             if j["path"].endswith("/chat/completions")]
+    assert "live-annotated" not in pings and "gemini-2.5-flash-native-audio-latest" not in pings, \
+        "live 模型不应发 chat 探测帧"
+    reg = tenants.get(store.first_admin()["id"])
+    km = (reg.find("fakelive").extra or {}).get("model_kind") or {}
+    assert km.get("gemini-2.5-flash-native-audio-latest") == "live", "名字签名自动回填 model_kind"
+
+    # 8) chat 端点指路：live 模型误入 /v1/chat/completions → 400 提示 /v1/live（不发网络请求）
+    fake_upstream.RECEIVED.clear()
+    rc = client.post("/v1/chat/completions",
+                     headers={"authorization": f"Bearer {dk}"},
+                     json={"model": LIVE_M, "messages": [{"role": "user", "content": "hi"}]})
+    assert rc.status_code == 400, rc.text
+    assert "/v1/live" in rc.text, "400 报错应指路 /v1/live WebSocket 端点"

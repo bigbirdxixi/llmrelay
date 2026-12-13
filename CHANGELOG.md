@@ -4,6 +4,17 @@
 
 ## [2.2.3] - 2026-12-13
 
+### 新增：/v1/live Google Live API WebSocket 中继（R212，实时语音/音视频对话）
+- 动机：Google Live API（BidiGenerateContent）是有状态双向 WebSocket 长会话（语音进 → 语音/文本出，低延迟），既有请求级转发（key 轮换/GBN/计费/failover）承载不了；Hermes 语音聊天等要经中转接 live 模型
+- 用法：`ws(s)://host/v1/live?model=<聚合或平台模型>[&platform=<前缀>]`，鉴权 Authorization Bearer（SDK/Node 可设头）或 `?key=`（浏览器 WebSocket 设不了握手头）；客户端直接讲 Google Live JSON 协议（Setup/RealtimeInput/…），llmrelay 只做鉴权 + 模型路由 + key 钉定（会话开局选一次，会话内不轮换）+ 透传（零缓冲——音频帧即时转发不积攒）
+- 门禁（v1）：仅 Google（Gemini）上游平台；model_kind=live 或未标类型放行，标了别的类型 → 4406；未登记模型 → 4404；鉴权失败 → 4401；缺 ?model → 4400；上游连不上 → 先发 JSON 错误帧再 1011 关闭（401/403 记 key 冷却，下次会话换 key）
+- 会话语义：任一侧断连 = 会话结束（音频不可重传，不做 GBN/续传）；空闲超时主动关（`RELAY_LIVE_IDLE_TIMEOUT_S` 缺省 600s，reason 回显「空闲超时」）；上游 ws 心跳 `RELAY_LIVE_WS_HEARTBEAT` 缺省 60s
+- 模型类型面：平台编辑页模型行「类型」列新增「Live 实时对话」；探测循环 live 类型跳过不探测（模型名签名 native-audio / live- 或显式标注，与 embedding 误删事故同款坑——chat ping 必 4xx）并自动回填 model_kind=live；live 模型误入 chat 端点 → 400 报错指路 /v1/live
+- 计费 v1 = 只记日志（会话结束打 user/model/平台/key idx/时长/帧 in-out/关闭原因），音频 token 价格表留 R213
+- 新依赖：`aiohttp`（ws 客户端）+ `aiohttp-socks`（平台 proxy=socks5h 出口，8800 开发机形态；生产直连 Google 时装着不用零成本，psycopg3 先例）；aiohttp 3.14 兼容处理（WSMsg→WSMsgType、ClientWebSocketResponse.state 移除）
+- base_path：WS 端点不过 http 中间件——子路径部署客户端连 `ws://host/v1/live`（不带前缀）；生产 nginx 已剥前缀两种形态都通；反代需 ws 头 + read_timeout ≥ 空闲超时（OPS §4/§9）
+- 回归测试 R212（test_r212_live_ws_bridge：进程内假 Google Live 上游 aiohttp web ws + 全路径断言）
+
 ### 新增：地域访问地图双视图（R211，世界地图为默认 / 中国视图可切换，国家级着色 + 全球城市热点 + 国家下钻）
 - 动机：概览页「地域访问地图」只渲染中国省级图，境外流量仅靠右侧「境外 · Top」条状列表呈现；用户要世界地图视图（宏观优先，定案默认世界、中国省界二级切换）
 - 现语义：地图卡片加「世界 / 中国」视图切换 chip（**默认世界视图**）；世界视图 = 国家级着色（国内全部桶（含「中国大陆」兜底桶）统一归 CN 国家；境外按 ISO a2 国码着色、中文国名）+ 全球城市热点橙点（面积 ∝ 请求数，总 Top 30）+ 点国家下钻城市排名（复用 cities.region 机制，与既有「点省下钻城市」交互一致；点 CN = 全部国内城市）；中国视图行为零改动

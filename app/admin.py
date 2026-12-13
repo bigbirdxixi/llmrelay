@@ -831,6 +831,17 @@ def _auto_kind_from_reason(reason: str) -> str:
     return ""
 
 
+# v2.2.3 R212：live 模型名签名（Google Live 家族：gemini-*-native-audio-* / gemini-live-*）。
+# 签名命中或 extra.model_kind 显式标 live → 跳过探测（chat 端点必 4xx，与 embedding 误删同款坑）
+# 并自动回填 model_kind=live，之后 /v1/live（WebSocket）服务。
+_LIVE_NAME_SIG = ("native-audio", "live-")
+
+
+def _is_live_model(m: str, kind_map: dict) -> bool:
+    ml = m.lower()
+    return kind_map.get(m) == "live" or any(s in ml for s in _LIVE_NAME_SIG)
+
+
 async def _client_gone_async(request: Request) -> bool:
     """客户端是否已断开（点取消/关页面）。uvicorn 客户端断开后不会取消 app task、
     只是静默吞掉后续 send，所以探测循环必须自己查，否则「取消」后服务端还在空跑。
@@ -944,11 +955,18 @@ async def probe_provider(platform: str, request: Request, _: None = Depends(auth
           for i, m in enumerate(models):
             yield {"i": i + 1, "total": total, "model": m, "phase": "start"}
             # embedding 类型模型 ping /embeddings 端点（chat ping 必 4xx 会误判 removed）；
+            # live 类型模型（v2.2.3 R212）只由 /v1/live（WebSocket BidiGenerateContent）服务——
+            # chat ping 必 4xx（与 embedding 误删事故同款坑）且无 REST 探测通道 → 跳过探测直接保留；
             # 其余按协议 ping chat/messages 端点
             if up.type == "openai" and kind_map.get(m) == "embedding":
                 res, code, reason = await _probe_model(
                     gw, reg, up, up.url_for("embeddings"), m,
                     payload={"model": m, "input": "ping"})
+            elif up.type == "openai" and _is_live_model(m, kind_map):
+                # 签名（native-audio/live-）或显式 model_kind=live：不探测，保留 + 自动回填类型
+                res, code, reason = "ok", 0, "live 类型不探测（/v1/live WebSocket 端点，R212）"
+                kind_updates[m] = "live"
+                genlist.append({"model": m, "reason": reason, "kind": "live"})
             else:
                 res, code, reason = await _probe_model(gw, reg, up, base_url, m)
             if res == "keyerr":
