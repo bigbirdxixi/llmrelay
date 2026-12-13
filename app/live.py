@@ -129,11 +129,14 @@ async def handle(websocket, state) -> None:
     url = _live_ws_url()
     sep = "&" if "?" in url else "?"
     proxy = up.proxy if up.proxy else None
+    log.info("live [%s] upstream connect proxy=%s timeout=%ds",
+             up.platform, proxy or "none", int(_connect_timeout()))
 
     last_err = ""
     up_ws = None
     for attempt in range(3):
         try:
+            log.debug("live [%s] ws_connect attempt %d/3", up.platform, attempt + 1)
             up_ws = await asyncio.wait_for(
                 ws_connect(
                     url + sep + "key=" + quote(key),
@@ -143,6 +146,7 @@ async def handle(websocket, state) -> None:
                 ),
                 _connect_timeout()
             )
+            log.info("live [%s] upstream connected ok (attempt %d)", up.platform, attempt + 1)
             break
         except asyncio.TimeoutError:
             last_err = f"上游 Live 连接超时（{int(_connect_timeout())}s/次，共 3 次）——查平台代理出口节点"
@@ -189,6 +193,7 @@ async def _bridge(ws, up_ws, up, kidx: int, user: dict, client_model: str,
         while True:
             msg = await ws.receive()
             mtype = msg.get("type")
+            log.debug("live c2u recv type=%s", mtype)
             if mtype == "websocket.connect":
                 # TestClient（ASGI 模拟）首个 receive = connect 消息（真实 uvicorn 握手期已被框架消化，
                 # 生产不会出现）——直接继续，不当作数据/断开处理
@@ -198,6 +203,7 @@ async def _bridge(ws, up_ws, up, kidx: int, user: dict, client_model: str,
                     state_box["last"] = time.time()
                     state_box["in"] += 1
                     await up_ws.send(msg["text"])
+                    log.debug("live c2u forwarded %d bytes", len(msg["text"]))
                 elif msg.get("bytes") is not None:
                     state_box["close_reason"] = "binary frame（Live 协议只收 JSON 文本帧）"
                     await ws.close(code=1003, reason="Live 协议为 JSON 文本帧：音频请 base64 进 RealtimeInput")
@@ -205,6 +211,7 @@ async def _bridge(ws, up_ws, up, kidx: int, user: dict, client_model: str,
                 continue  # 数据帧转发后继续等下一帧（不是 return——泵要一直活到会话结束）
             # websocket.disconnect
             state_box["close_reason"] = "client disconnect"
+            log.debug("live c2u client disconnect")
             return
 
     async def pump_u2c() -> None:
@@ -213,20 +220,24 @@ async def _bridge(ws, up_ws, up, kidx: int, user: dict, client_model: str,
             try:
                 raw = await up_ws.recv()
             except ConnectionClosed as e:
+                log.info("live u2c upstream close code=%s reason=%s", e.code, e.reason)
                 state_box["close_reason"] = f"upstream close {e.code}"
                 with suppress(Exception):
                     fwd_code = e.code if 1000 <= e.code <= 4999 else 1000
                     await ws.close(code=fwd_code, reason=(e.reason or "")[:100])
                 break
-            except Exception:
+            except Exception as e:
+                log.warning("live u2c upstream error: %s", type(e).__name__)
                 state_box["close_reason"] = "upstream error"
                 break
 
             if isinstance(raw, bytes):
+                log.debug("live u2c recv BINARY %d bytes", len(raw))
                 state_box["last"] = time.time()
                 state_box["out"] += 1
                 await ws.send_bytes(raw)
             elif isinstance(raw, str):
+                log.debug("live u2c recv TEXT %d bytes: %s", len(raw), raw[:120])
                 state_box["last"] = time.time()
                 state_box["out"] += 1
                 await ws.send_text(raw)
