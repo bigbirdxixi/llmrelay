@@ -2,6 +2,8 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/)，版本号用 SemVer。
 
+## [2.2.3] - 2026-12-13
+
 ## [2.2.2] - 2026-12-09
 
 ### 新增：数据生命周期（R205，请求日志保留期 log.retention_days + 后台周期清理 + 会话清理接线）
