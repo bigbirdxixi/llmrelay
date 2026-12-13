@@ -446,9 +446,9 @@ def resolve(ip: str) -> dict | None:
         return out
     zh = COUNTRY_ZH.get(country)
     if zh:
-        out = {"kind": "world", "region": zh}
+        out = {"kind": "world", "region": zh, "iso": country}
     else:
         en = (rec.get("country") or {}).get("names", {}).get("en") or "未知"
-        out = {"kind": "world", "region": en}
+        out = {"kind": "world", "region": en, "iso": country}
     out.update(ci)
     return out

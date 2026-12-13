@@ -1172,7 +1172,10 @@ async def stats_regions(request: Request, range: str = "today",
 
     range=today|7d|30d（日历天对齐，同概览时间 chip 口径）。返回：
       db: "ok" | "missing"（GeoIP 数据库未配置/加载失败时 missing，前端显示提示）
-      data: [{region, kind: cn|world|local|unknown, count}] 按 count 降序
+      data: [{region, kind: cn|world|local|unknown, count, iso}] 按 count 降序；
+        iso（v2.2.3 R211）：world=ISO a2 国码（前端世界视图国家着色用）/ cn 统一 "CN" / 其余 null
+      cities: [{kind, region, name, lat, lon, count}] 按 kind 各取 Top30 配额
+        （v2.2.3 R211；原全局 Top50 会因国内城市多把境外城市热点挤掉）
       total: 区间内带 client_ip 的请求合计
     历史数据不改 schema：按 IP 读时解析（离线 mmdb，微秒级）。
     """
@@ -1184,12 +1187,15 @@ async def stats_regions(request: Request, range: str = "today",
     total = 0
     if G.available():
         agg: dict[tuple[str, str], int] = {}
+        iso_by_key: dict[tuple, str | None] = {}
         city_agg: dict[tuple[str, str, float, float], int] = {}
         city_region: dict[tuple, str] = {}
         for row in store.ip_counts(_data_user(request), days):
             info = G.resolve(row["ip"]) or {"kind": "unknown", "region": "未知"}
             key = (info["kind"], info["region"])
             agg[key] = agg.get(key, 0) + row["n"]
+            # v2.2.3 R211：world 条目带 ISO a2（同桶取首个非空）；cn 统一 "CN"（xdb 派生桶无 iso 字段）
+            iso_by_key.setdefault(key, info.get("iso") or ("CN" if info["kind"] == "cn" else None))
             # 城市热点：仅当解析出城市名 + 坐标（GeoLite2 City 版）；
             # 同一城市可能出现在多省/多国家记录里，按 (kind, city_zh, lat, lon) 归并，
             # 并记住所属省（region），前端「点省下钻城市排名」用它过滤
@@ -1199,12 +1205,16 @@ async def stats_regions(request: Request, range: str = "today",
                 city_agg[ck] = city_agg.get(ck, 0) + row["n"]
                 city_region[ck] = info.get("region") or ""
         total = sum(agg.values())
-        data = [{"kind": k, "region": name, "count": n}
+        data = [{"kind": k, "region": name, "count": n,
+                 "iso": iso_by_key.get((k, name))}
                 for (k, name), n in sorted(agg.items(), key=lambda x: -x[1])]
-        cities = [{"kind": k, "region": city_region.get((k, nz, la, lo), ""),
-                   "name": nz, "lat": la, "lon": lo, "count": n}
-                  for (k, nz, la, lo), n in sorted(city_agg.items(), key=lambda x: -x[1])
-                  ][:50]
+        # v2.2.3 R211：cities 按 kind 各 Top30 配额（原全局 Top50 → 境外城市热点被国内挤掉）
+        for ckind in ("cn", "world"):
+            rows = sorted([(k_, n_) for k_, n_ in city_agg.items() if k_[0] == ckind],
+                          key=lambda x: -x[1])[:30]
+            cities += [{"kind": k_[0], "region": city_region.get(k_, ""),
+                        "name": k_[1], "lat": k_[2], "lon": k_[3], "count": n_}
+                       for k_, n_ in rows]
     return {"range": range, "db": db, "data": data, "cities": cities, "total": total}
 
 

@@ -1848,9 +1848,9 @@ def test_r66b_geoip_cn_province_mapping(client, monkeypatch):
     monkeypatch.setattr(G, "_load", lambda: FakeReader())
     assert G.resolve("117.139.165.171") == {"kind": "cn", "region": "四川"}, "字母 iso 码靠英文名映射"
     assert G.resolve("118.112.73.205") == {"kind": "cn", "region": "中国大陆"}, "无省数据走兜底桶"
-    assert G.resolve("8.8.8.8") == {"kind": "world", "region": "美国"}
-    assert G.resolve("45.6.7.8") == {"kind": "world", "region": "法国"}
-    assert G.resolve("9.9.9.9") == {"kind": "world", "region": "Nowhere"}, "无中文表国家回退英文名"
+    assert G.resolve("8.8.8.8") == {"kind": "world", "region": "美国", "iso": "US"}
+    assert G.resolve("45.6.7.8") == {"kind": "world", "region": "法国", "iso": "FR"}
+    assert G.resolve("9.9.9.9") == {"kind": "world", "region": "Nowhere", "iso": "XX"}, "无中文表国家回退英文名"
     assert G.resolve("192.168.1.9") == {"kind": "local", "region": "局域网/代理出口"}
     assert G.resolve("8.8.8.8") is not None
 
@@ -6330,3 +6330,93 @@ def test_r210_platform_key_status_badge(client, hdr):
         client.delete("/api/providers/p210", headers=hdr)
         for i in (0, 1):
             reg._cooldown.pop(("p210", i), None)
+
+
+# ---------------------------------------------------------------- R211 地域地图世界视图（v2.2.3）
+def test_r211_regions_world_view(client, hdr, monkeypatch):
+    """v2.2.3 R211：概览「地域访问地图」双视图（世界默认/中国可切）后端与前端锚点。
+
+    - geoip.resolve 的境外分支带 iso（ISO a2 国码）；
+    - /api/stats/regions：data 每条带 iso（world=a2 / cn 统一 "CN" / 其余 null）；
+      cities 改按 kind 各 Top30 配额（原全局 Top50 会被国内城市挤掉境外城市热点）；
+    - index.html：regView 默认 "world" + 视图切换/国家下钻 + WORLD_GEO 内嵌数据可解析。"""
+    import json as _json
+    from pathlib import Path
+
+    import app.geoip as G
+    import app.ip2xdb
+
+    # 1) resolve 境外分支带 iso（FakeReader 体例，同 R178/R179）
+    class FakeReader:
+        def get(self, ip):
+            if ip == "8.8.8.8":
+                return {"country": {"iso_code": "US", "names": {"en": "United States"}},
+                        "subdivisions": []}
+            return None
+
+    monkeypatch.setattr(G, "_load", lambda: FakeReader())
+    monkeypatch.setattr(G, "_load_cn", lambda: None)
+    monkeypatch.setattr(app.ip2xdb, "query", lambda ip: "0|0|0|0|0")
+    r = G.resolve("8.8.8.8")
+    assert r is not None, "境外段应有 mmdb 记录（FakeReader）"
+    assert r["kind"] == "world" and r["region"] == "美国" and r.get("iso") == "US", r
+
+    # 2) /api/stats/regions：iso 透传 + cn 统一 "CN" + cities 分桶 Top30 配额
+    store = client.app.state.store
+    uid = store.first_admin()["id"]
+    for i in range(31):  # 31 个国内城市（>30 → 配额截断）；i=0 记 2 次必入选
+        for _ in range(2 if i == 0 else 1):
+            store.record(platform="fake", model="fake-gpt", status="ok", user_id=uid,
+                         client_ip=f"r211-cn-{i}", prompt_tokens=1, completion_tokens=1)
+    for i in range(31):  # 31 个境外城市（US/JP 交替）
+        for _ in range(2 if i == 0 else 1):
+            store.record(platform="fake", model="fake-gpt", status="ok", user_id=uid,
+                         client_ip=f"r211-w-{i}", prompt_tokens=1, completion_tokens=1)
+    store.record(platform="fake", model="fake-gpt", status="ok", user_id=uid,
+                 client_ip="r211-lan", prompt_tokens=1, completion_tokens=1)
+
+    def fake_resolve(ip):
+        if ip.startswith("r211-cn-"):
+            i = int(ip.rsplit("-", 1)[1])
+            return {"kind": "cn", "region": "四川", "city": f"R211城{i}",
+                    "city_zh": f"R211城{i}", "lat": 30.0 + i * 0.1, "lon": 104.0 + i * 0.1}
+        if ip.startswith("r211-w-"):
+            i = int(ip.rsplit("-", 1)[1])
+            zh, iso = (("美国", "US") if i % 2 == 0 else ("日本", "JP"))
+            return {"kind": "world", "region": zh, "iso": iso, "city": f"R211City{i}",
+                    "city_zh": f"R211City{i}", "lat": 40.0 + i * 0.1, "lon": -74.0 + i * 0.1}
+        if ip == "r211-lan":
+            return {"kind": "local", "region": "局域网/代理出口"}
+        return {"kind": "unknown", "region": "未知"}
+
+    monkeypatch.setattr(G, "available", lambda: True)
+    monkeypatch.setattr(G, "resolve", fake_resolve)
+    j = client.get("/api/stats/regions?range=today", headers=hdr).json()
+    assert j["db"] == "ok"
+    assert all("iso" in d for d in j["data"]), "data 每条必须带 iso 字段"
+    by = {(d["kind"], d["region"]): d for d in j["data"]}
+    assert by[("cn", "四川")]["iso"] == "CN", "cn 桶 iso 统一 CN（xdb 派生桶无 iso 也归 CN）"
+    assert by[("world", "美国")]["iso"] == "US" and by[("world", "日本")]["iso"] == "JP"
+    assert by[("local", "局域网/代理出口")]["iso"] is None
+
+    per_kind: dict = {}
+    for c in j["cities"]:
+        per_kind.setdefault(c["kind"], []).append(c)
+    assert len(per_kind.get("cn", [])) == 30, "cn 城市配额 Top30（31 个应截断）"
+    assert len(per_kind.get("world", [])) == 30, "world 城市配额 Top30（31 个应截断）"
+    assert "R211城0" in [c["name"] for c in per_kind["cn"]], "次数最高的国内城市必入选"
+    assert "R211City0" in [c["name"] for c in per_kind["world"]], "次数最高的境外城市必入选"
+
+    # 3) 前端结构锚点 + WORLD_GEO 内嵌数据完整性（index.html）
+    root = Path(__file__).resolve().parent.parent
+    html = (root / "app" / "static" / "index.html").read_text(encoding="utf-8")
+    for anchor in ('regView: "world"', "regionMapWorldHtml", "regionMapChinaHtml",
+                   "pickCountry(", "ovRegView(", "const barRow = ",
+                   'viewBox="0 0 1000 500"', "const WORLD_GEO = {"):
+        assert anchor in html, f"index.html 缺 R211 锚点 {anchor!r}"
+    body = html.split("const WORLD_GEO = ", 1)[1].split(";\n", 1)[0]
+    geo = _json.loads(body)
+    assert len(geo) >= 170, "WORLD_GEO 国家数异常"
+    for a2 in ("CN", "US", "JP", "GB", "RU"):
+        assert a2 in geo and geo[a2]["zh"] and geo[a2]["p"], f"WORLD_GEO 缺 {a2} 或无多边形"
+    assert geo["CN"]["zh"] == "中国"

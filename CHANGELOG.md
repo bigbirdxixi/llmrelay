@@ -4,6 +4,12 @@
 
 ## [2.2.3] - 2026-12-13
 
+### 新增：地域访问地图双视图（R211，世界地图为默认 / 中国视图可切换，国家级着色 + 全球城市热点 + 国家下钻）
+- 动机：概览页「地域访问地图」只渲染中国省级图，境外流量仅靠右侧「境外 · Top」条状列表呈现；用户要世界地图视图（宏观优先，定案默认世界、中国省界二级切换）
+- 现语义：地图卡片加「世界 / 中国」视图切换 chip（**默认世界视图**）；世界视图 = 国家级着色（国内全部桶（含「中国大陆」兜底桶）统一归 CN 国家；境外按 ISO a2 国码着色、中文国名）+ 全球城市热点橙点（面积 ∝ 请求数，总 Top 30）+ 点国家下钻城市排名（复用 cities.region 机制，与既有「点省下钻城市」交互一致；点 CN = 全部国内城市）；中国视图行为零改动
+- 改动面：`app/geoip.py`（境外 resolve 带 `iso`=ISO a2 国码）+ `app/admin.py`（/api/stats/regions data 每条附 iso（world=a2 / cn 统一 "CN" / 其余 null），cities 改按 kind 各 Top30 配额——原全局 Top50 会在国内城市多时挤掉境外城市热点）+ `app/static/index.html`（内嵌 WORLD_GEO 世界国家轮廓数据：public domain Natural Earth 系 179 国、a2 键、0.1° 精度、等距圆柱投影 viewBox 1000×500；regionMapWorldHtml 世界视图 + ovRegView/pickCountry；barRow 提升到模块级双视图共用）
+- 回归测试 R211（test_r211_regions_world_view：resolve iso 透传 + API iso 字段 / cn 统一 CN / cities 分桶 Top30 截断 + index.html 结构锚点 + WORLD_GEO 内嵌数据可解析）
+
 ## [2.2.2] - 2026-12-09
 
 ### 新增：数据生命周期（R205，请求日志保留期 log.retention_days + 后台周期清理 + 会话清理接线）
