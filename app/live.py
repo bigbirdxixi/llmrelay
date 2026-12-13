@@ -54,6 +54,18 @@ def _idle_timeout() -> float:
         return 600.0
 
 
+def _proxy_connector(proxy_url: str):
+    """socks5h = SOCKS5 + rdns。python_socks 的 parse_proxy_url 只认 socks5/socks4/http，socks5h 需手工拆 URL。"""
+    from aiohttp_socks import ProxyConnector
+    from urllib.parse import unquote, urlparse
+    import python_socks
+
+    p = urlparse(proxy_url)
+    user = unquote(p.username or "") or None
+    pwd = unquote(p.password or "") or None
+    if p.scheme in ("socks5", "socks5h"):
+        return ProxyConnector(host=p.hostname, port=p.port, proxy_type=python_socks.ProxyType.SOCKS5, username=user, password=pwd, rdns=(p.scheme == "socks5h"))
+    return ProxyConnector.from_url(proxy_url)  # http/socks4 等保持 from_url
 def _ws_heartbeat() -> float:
     """上游 ws 客户端心跳间隔（缺省 60s；RELAY_LIVE_WS_HEARTBEAT=0 关闭心跳）。"""
     try:
@@ -121,8 +133,7 @@ async def handle(websocket, state) -> None:
     connector = None
     if up.proxy:
         try:
-            from aiohttp_socks import ProxyConnector
-            connector = ProxyConnector.from_url(up.proxy)
+            connector = _proxy_connector(up.proxy)
         except Exception as e:
             with suppress(Exception):
                 await websocket.send_text(json.dumps(

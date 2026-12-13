@@ -12,6 +12,7 @@
 - 模型类型面：平台编辑页模型行「类型」列新增「Live 实时对话」；探测循环 live 类型跳过不探测（模型名签名 native-audio / live- 或显式标注，与 embedding 误删事故同款坑——chat ping 必 4xx）并自动回填 model_kind=live；live 模型误入 chat 端点 → 400 报错指路 /v1/live
 - 计费 v1 = 只记日志（会话结束打 user/model/平台/key idx/时长/帧 in-out/关闭原因），音频 token 价格表留 R213
 - 新依赖：`aiohttp`（ws 客户端）+ `aiohttp-socks`（平台 proxy=socks5h 出口，8800 开发机形态；生产直连 Google 时装着不用零成本，psycopg3 先例）；aiohttp 3.14 兼容处理（WSMsg→WSMsgType、ClientWebSocketResponse.state 移除）
+- socks5h 代理修复（8800 形态实测暴露）：python_socks 的 parse_proxy_url（ProxyConnector.from_url 底层）只认 socks5/socks4/http 三个 scheme——平台惯用的 `socks5h://`（httpx 系约定，h=远端 DNS）走 from_url 直接抛 "Invalid scheme component"；新增 `_proxy_connector` 手工拆 URL：socks5h = SOCKS5 + rdns=True（远端 DNS）、socks5 = rdns 不设、http/socks4 等仍走 from_url
 - base_path：WS 端点不过 http 中间件——子路径部署客户端连 `ws://host/v1/live`（不带前缀）；生产 nginx 已剥前缀两种形态都通；反代需 ws 头 + read_timeout ≥ 空闲超时（OPS §4/§9）
 - 回归测试 R212（test_r212_live_ws_bridge：进程内假 Google Live 上游 aiohttp web ws + 全路径断言）
 
