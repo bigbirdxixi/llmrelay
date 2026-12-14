@@ -320,11 +320,35 @@ async def _bridge(ws, up_ws, up, kidx: int, user: dict, client_model: str,
     """双向透传 + 空闲看门狗 + 会话结束日志 + 计费（R213）。
 
     零缓冲设计：音频帧即时转发不积攒（Live 协议音频不可重传，缓冲只会吃内存不增益）。
+
+    setup.model 改写（v2.2.3 R213 补(2)）：客户端可用 llmrelay 名（全名 `平台/模型` / 裸名 / 聚合名）
+    连 ?model= 过路由/绑定门禁，但 Google Live 的 setup.model 必须是 `models/<真实上游模型名>`
+    （Google 不认识 llmrelay 的平台前缀）——c2u 转发前把 setup.model 统一改写为 `models/<up_model>`。
     """
 
     idle_s = _idle_timeout()
     state_box = {"last": time.time(), "in": 0, "out": 0,
                  "in_bytes": 0, "out_bytes": 0, "usage": {}, "close_reason": ""}
+
+    def _rewrite_setup_model(text: str) -> str:
+        """若本帧是 Google Live setup（含 setup.model 或顶层 model），把模型值改写为
+        `models/<up_model>`（真实上游模型名，去 llmrelay 平台前缀）；其余帧 / 非 JSON 原样透传。"""
+        try:
+            frame = json.loads(text)
+        except (ValueError, TypeError):
+            return text
+        if not isinstance(frame, dict):
+            return text
+        setup = frame.get("setup")
+        touched = False
+        if isinstance(setup, dict) and setup.get("model") is not None:
+            setup["model"] = "models/" + up_model
+            touched = True
+        if "model" in frame:
+            frame["model"] = "models/" + up_model
+        if not touched and "model" not in frame:
+            return text
+        return json.dumps(frame, ensure_ascii=False)
 
     async def pump_c2u() -> None:
         """客户端 → 上游（Live 协议 JSON 文本帧；二进制帧关闭——音频须 base64 进 RealtimeInput）。"""
@@ -346,15 +370,16 @@ async def _bridge(ws, up_ws, up, kidx: int, user: dict, client_model: str,
                     state_box["last"] = time.time()
                     state_box["in"] += 1
                     state_box["in_bytes"] += len(msg["text"])
+                    out_text = _rewrite_setup_model(msg["text"])
                     try:
-                        await up_ws.send(msg["text"])
+                        await up_ws.send(out_text)
                     except Exception as e:
                         log.warning("live c2u send error: %s", type(e).__name__)
                         state_box["close_reason"] = "upstream send error"
                         with suppress(Exception):
                             await ws.close(code=1011, reason="发送上游异常")
                         break
-                    log.debug("live c2u forwarded %d bytes", len(msg["text"]))
+                    log.debug("live c2u forwarded %d bytes", len(out_text))
                 elif msg.get("bytes") is not None:
                     state_box["close_reason"] = "binary frame（Live 协议只收 JSON 文本帧）"
                     await ws.close(code=1003, reason="Live 协议为 JSON 文本帧：音频请 base64 进 RealtimeInput")

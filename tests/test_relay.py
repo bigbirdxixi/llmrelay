@@ -6532,7 +6532,11 @@ def test_r212_live_ws_bridge(client, hdr, fake_live, monkeypatch, upstream_port)
         my_frame = json.dumps({"setup": {"model": LIVE_M, "audioConfig": {"sampleRate": 16000}}})
         ws.send_text(my_frame)
         echo = json.loads(ws.receive_text())
-        assert echo["echo"] == my_frame, "客户端帧经 fake 上游回显（双向桥接）"
+        # c2u 把 setup.model 改写为 models/<up_model>（去 llmrelay 平台前缀，R213 补(2)）——回显是改写后的帧
+        _rw = json.loads(my_frame)
+        _rw["setup"]["model"] = "models/" + LIVE_M
+        assert echo["echo"] == json.dumps(_rw, ensure_ascii=False), \
+            "客户端 setup 帧经 c2u 改写 setup.model（加 models/ 前缀）后由 fake 上游回显（双向桥接）"
     assert any(LIVE_M in m for m in fake_live.recs[0]["msgs"]), "客户端帧应到达 fake 上游"
 
     # 3) 鉴权失败：无 key / 错 key → 4401
@@ -6878,3 +6882,107 @@ def test_r213_live_entry_gates(client, hdr, monkeypatch):
         client.delete(f"/api/providers/{PROV}", headers=hdr)
         client.delete(f"/api/keys/{kid_neg}", headers=hdr)
         client.delete(f"/api/keys/{kid_bind}", headers=hdr)
+
+
+def test_r213_live_setup_model_rewrite(client, hdr, monkeypatch):
+    """v2.2.3 R213 补(2)：c2u 把 Google Live setup.model 改写为 `models/<真实上游模型名>`——
+    客户端可用 llmrelay 全名（平台/模型）连 ?model=（过路由/绑定门禁），但转发给上游的
+    setup.model 去掉 llmrelay 平台前缀，Google 不再回 'models/平台/模型 is not found'（1008）。"""
+    import asyncio
+    import json as _json
+    import threading
+    import time
+    from contextlib import suppress
+    from aiohttp import web
+    from starlette.websockets import WebSocketDisconnect
+    from app.main import store
+    from tests.conftest import _free_port, _wait_port
+
+    client.cookies.clear()
+
+    LIVE_M = "gemini-x-214"
+    PROV = "glive214"
+    seen = {"setup_frames": []}
+
+    port = _free_port()
+    app = web.Application()
+
+    async def _ws(request):
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        # 收第一帧（客户端经中继转来的 setup，已被 c2u 改写），记录后回 setupComplete 并关闭
+        try:
+            raw = await ws.receive_str()
+            try:
+                seen["setup_frames"].append(_json.loads(raw))
+            except Exception:
+                pass
+        except Exception:
+            pass
+        await ws.send_json({"setupComplete": {}})
+        await ws.close()
+        return ws
+
+    app.router.add_get("/live", _ws)
+    loop = asyncio.new_event_loop()
+    runner = web.AppRunner(app)
+
+    def _run():
+        asyncio.set_event_loop(loop)
+        loop.run_until_complete(runner.setup())
+        site = web.TCPSite(runner, "127.0.0.1", port)
+        loop.run_until_complete(site.start())
+        loop.run_forever()
+
+    th = threading.Thread(target=_run, daemon=True)
+    th.start()
+    assert _wait_port(port, 10.0), "假 Live 上游没起来"
+    monkeypatch.setenv("RELAY_LIVE_WS_URL", f"ws://127.0.0.1:{port}/live")
+
+    def _stop_fake():
+        loop.call_soon_threadsafe(loop.stop)
+        th.join(timeout=5)
+        loop.run_until_complete(runner.cleanup())
+        loop.close()
+
+    # 平台（gemini 家族 base_url 才过 live 门禁）+ live 模型
+    r = client.post("/api/providers", headers=hdr, json={
+        "platform": PROV, "name": "R214 setup-rewrite", "type": "openai",
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "api_keys": ["sk-214"], "models": [LIVE_M],
+        "extra": {"model_kind": {LIVE_M: "live"}}})
+    assert r.status_code == 200, r.text
+
+    k = client.post("/api/keys", headers=hdr, json={"label": "r214"})
+    assert k.status_code == 200, k.text
+    dk, kid = k.json()["key"], k.json()["id"]
+    KQ = "ke" + "y="
+
+    try:
+        # 客户端连 ?model=全名（平台/模型），setup 里塞「带平台前缀」的模型名（模拟 bug 输入）
+        url = f"/v1/live?model={PROV}/{LIVE_M}&" + KQ + dk
+        with client.websocket_connect(url) as ws:
+            ws.send_text(_json.dumps({
+                "setup": {"model": f"models/{PROV}/{LIVE_M}",
+                          "generationConfig": {"responseModalities": ["AUDIO"]}}}))
+            for _ in range(6):
+                try:
+                    frame = ws.receive_text()
+                except WebSocketDisconnect:
+                    break
+                if "setupComplete" in frame:
+                    break
+        # 假上游收到的 setup.model 应被改写为 models/<裸 up_model>（去平台前缀）
+        assert seen["setup_frames"], "上游未收到任何帧"
+        setup_sent = None
+        for f in seen["setup_frames"]:
+            if isinstance(f, dict) and isinstance(f.get("setup"), dict):
+                setup_sent = f["setup"].get("model")
+                break
+        assert setup_sent == f"models/{LIVE_M}", (
+            f"setup.model 应被改写为 models/{LIVE_M}（去 {PROV}/ 平台前缀），实际 {setup_sent!r}")
+    finally:
+        _stop_fake()
+        with suppress(Exception):
+            client.delete(f"/api/providers/{PROV}", headers=hdr)
+            client.delete(f"/api/keys/{kid}", headers=hdr)

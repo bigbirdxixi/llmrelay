@@ -23,6 +23,12 @@
 - 改动面：`app/live.py`（新增 `_deny_ws` 助手 + `handle()` 加两道门禁）
 - 回归测试 R213（test_r213_live_entry_gates：建 key → `charge_key` 扣成负数 → 连 live 断言 4403 + 审计行 `[balance_exhausted]`；绑 `LIVE_FREE` 的 key 连 `LIVE_M` → 4403 + 审计行 `[model_not_bound]`）
 
+### 修复：/v1/live 转发前把 setup.model 改写为真实上游模型名（R213 补(2)，根治 Google「models/平台/模型 not found」1008）
+- 动机：`?model=` 用 llmrelay 名（全名 `平台/模型` / 裸名 / 聚合名）过路由 + 绑定门禁没问题，但客户端若把同一个全名喂进 Google Live 的 `setup.model`，Google 不认识 llmrelay 的平台前缀（如 `models/google/gemini-...`），回 1008 `... is not found for API version v1beta`
+- 现语义：c2u 转发前，若帧是 Google Live setup（`setup.model` 或顶层 `model`），把模型值统一改写为 `models/<up_model>`（`up_model` = `reg.resolve` 解析出的真实上游模型名，去平台前缀）；其余帧（realtimeInput/音频/配置）与非 JSON 帧原样透传，业务内容仍零解析
+- 效果：客户端只需填 llmrelay 名（配好模型绑定即可），setup.model 的「真实上游模型名」由 relay 兜底改写，Google 不再报 not found
+- 改动面：`app/live.py`（`_bridge` 内 `_rewrite_setup_model` + c2u 转发调用）；回归 test_r213_live_setup_model_rewrite（全名 setup 帧转发后平台前缀被去掉）+ test_r212_live_ws_bridge 回显断言同步改（setup.model 加 `models/` 前缀）
+
 ### 新增：/v1/live Google Live API WebSocket 中继（R212，实时语音/音视频对话）
 - 动机：Google Live API（BidiGenerateContent）是有状态双向 WebSocket 长会话（语音进 → 语音/文本出，低延迟），既有请求级转发（key 轮换/GBN/计费/failover）承载不了；Hermes 语音聊天等要经中转接 live 模型
 - 用法：`ws(s)://host/v1/live?model=<聚合或平台模型>[&platform=<前缀>]`，鉴权 Authorization Bearer（SDK/Node 可设头）或 `?key=`（浏览器 WebSocket 设不了握手头）；客户端直接讲 Google Live JSON 协议（Setup/RealtimeInput/…），llmrelay 只做鉴权 + 模型路由 + key 钉定（会话开局选一次，会话内不轮换）+ 透传（零缓冲——音频帧即时转发不积攒）
