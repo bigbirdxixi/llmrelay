@@ -73,6 +73,29 @@ def _ws_heartbeat() -> float:
         return 60.0
 
 
+async def _deny_ws(websocket, state, user, model, in_format, code, message, err_code) -> None:
+    """v2.2.3 R213 补：WS 入口门禁拒绝（余额超额 / 模型绑定越界）——与 chat 端点
+    _balance_gate / _model_binding_gate 同口径：写一条 403 审计请求行（in_format=live，
+    能查到「谁被拦了」）+ 下发 error JSON 帧 + 关闭连接（自定义 4403）。
+
+    写库/关连全程兜底：门禁绝不因审计写库失败而放行（失败只记日志，仍照常拒绝）。"""
+    try:
+        store = state.store
+        _c = getattr(websocket, "client", None)
+        ip = (getattr(_c, "host", "") or "") if _c else ""
+        store.record(
+            platform="", model=model or "", in_format=in_format, status="error",
+            http_status=403, error=f"[{err_code}] {message}"[:800], client_ip=ip,
+            user_id=user.get("id"), dkey_id=user.get("_key_id"))
+    except Exception:
+        log.exception("live 入口门禁审计日志写入失败")
+    with suppress(Exception):
+        await websocket.send_text(json.dumps(
+            {"error": {"code": err_code, "message": message}}, ensure_ascii=False))
+    with suppress(Exception):
+        await websocket.close(code=code, reason=message[:120])
+
+
 def _capture_usage(state_box: dict, text_frame: str) -> None:
     """v2.2.3 R213：从上游 JSON 帧抓 usageMetadata（Google Live 会话级累计用量），
     存进 state_box["usage"]（取最后一次非空值 = 会话累计总数）。
@@ -128,6 +151,25 @@ async def handle(websocket, state) -> None:
     model = (websocket.query_params.get("model") or "").strip()
     if not model:
         await websocket.close(code=4400, reason="missing ?model=（聚合名或平台模型）")
+        return
+    # 2b) 模型绑定门禁（与 chat _model_binding_gate 同口径）：带绑定的 key 只能连白名单模型/聚合名
+    _allowed = user.get("_key_models")
+    if _allowed and model not in _allowed:
+        _sample = "、".join(_allowed[:8]) + ("…" if len(_allowed) > 8 else "")
+        await _deny_ws(
+            websocket, state, user, model, "live", 4403,
+            f"这把 key 未绑定模型 {model!r}（只允许 {len(_allowed)} 个模型：{_sample}）。"
+            f"如需访问请在控制台「设置 → 我的 API Key」修改该 key 的模型绑定。",
+            "model_not_bound")
+        return
+    # 2c) 余额限额预检（与 chat _balance_gate 同口径）：扣成负数 → 拒连
+    _bal = user.get("_key_balance")
+    if _bal is not None and float(_bal) < 0:
+        await _deny_ws(
+            websocket, state, user, model, "live", 4403,
+            f"该 key 余额已不足（余额 ¥{float(_bal):.6f}，扣成负数）：访问已被限制。"
+            f"请让账号所有者在控制台「设置 → 我的 API Key」给这把 key 充值余额。",
+            "balance_exhausted")
         return
     resolved = reg.resolve(model, (websocket.query_params.get("platform") or "").strip() or None)
     if resolved is None:

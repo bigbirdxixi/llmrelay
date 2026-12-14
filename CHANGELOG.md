@@ -14,6 +14,15 @@
 - 改动面：`app/live.py`（`_capture_usage` + `state_box["usage"]` + `_bridge` 返回会话摘要 + `_bill_live_session` 全 5 字段结算与扣费）+ `app/static/index.html`（价格规则面板 Live 说明 + live 类型模型行价格规则下拉提示 + 概览/用量 KPI 秒费提示补 Live）
 - 回归测试 R213（test_r213_live_billing：假 Live 上游回 `usageMetadata` → 绑「token + 秒费」价格规则，会话结束写 `in_format=live` 请求行（cost_second/cost_input/cost_output 分项）+ 余额扣减；未绑定 → 免费 0 费用只统计；`usageMetadata` 解析不影响透传）
 
+### 修复：/v1/live 入口补余额/模型绑定门禁（R213 补，超额 key 不再能连 live）
+- 动机：R212/R213 的 `/v1/live` 入口只校验了 key 吊销/过期，**漏了 chat 端点的两道入口门禁**——用户反馈「余额已扣成负数（访问已限制）却仍能连 live」，超额 key 可继续消耗上游（计费失效）
+- 现语义（与 chat 端点 `_balance_gate` / `_model_binding_gate` 完全同口径）：`handle()` 在读 `?model=` 后、路由前依次校验：
+  - **余额门禁**：`user["_key_balance"] is not None and < 0`（扣成负数）→ 拒连（WS close 4403 + 先发 `{error:{code:"balance_exhausted"}}` 帧）
+  - **模型绑定门禁**：`user["_key_models"]` 非空且 `model` 不在白名单 → 拒连（4403 + `model_not_bound` 帧）
+  - 两道门禁都写一条 `in_format=live` / `http_status=403` 审计请求行（`error` 前缀 `[机器码]`，能查到「谁被哪道门禁拦了」）；`_deny_ws` 全程兜底，审计写库失败也不放行
+- 改动面：`app/live.py`（新增 `_deny_ws` 助手 + `handle()` 加两道门禁）
+- 回归测试 R213（test_r213_live_entry_gates：建 key → `charge_key` 扣成负数 → 连 live 断言 4403 + 审计行 `[balance_exhausted]`；绑 `LIVE_FREE` 的 key 连 `LIVE_M` → 4403 + 审计行 `[model_not_bound]`）
+
 ### 新增：/v1/live Google Live API WebSocket 中继（R212，实时语音/音视频对话）
 - 动机：Google Live API（BidiGenerateContent）是有状态双向 WebSocket 长会话（语音进 → 语音/文本出，低延迟），既有请求级转发（key 轮换/GBN/计费/failover）承载不了；Hermes 语音聊天等要经中转接 live 模型
 - 用法：`ws(s)://host/v1/live?model=<聚合或平台模型>[&platform=<前缀>]`，鉴权 Authorization Bearer（SDK/Node 可设头）或 `?key=`（浏览器 WebSocket 设不了握手头）；客户端直接讲 Google Live JSON 协议（Setup/RealtimeInput/…），llmrelay 只做鉴权 + 模型路由 + key 钉定（会话开局选一次，会话内不轮换）+ 透传（零缓冲——音频帧即时转发不积攒）

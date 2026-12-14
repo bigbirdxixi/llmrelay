@@ -6749,3 +6749,132 @@ def test_r213_live_billing(client, hdr, monkeypatch):
             client.post("/api/pricing-rules", headers=hdr, json={"rules": pre_rules})
             client.delete("/api/providers/glive213", headers=hdr)
             client.delete(f"/api/keys/{kid}", headers=hdr)
+
+
+def test_r213_live_entry_gates(client, hdr, monkeypatch):
+    """v2.2.3 R213 补：/v1/live 入口两道门禁同 chat 端点：
+    - 余额<0 → 4403 balance_exhausted（写 403 审计行）
+    - 模型绑定越界 → 4403 model_not_bound（写 403 审计行）"""
+    import asyncio
+    import json as _json
+    import threading
+    import time
+    from contextlib import suppress
+    from aiohttp import web
+    from starlette.websockets import WebSocketDisconnect
+    from app.main import store
+    from tests.conftest import _free_port, _wait_port
+
+    client.cookies.clear()
+
+    LIVE_M = "gemini-2.5-flash-native-audio-213g"
+    LIVE_FREE = "gemini-2.5-flash-native-audio-213g-free"
+    PROV = "glive213g"
+
+    # 记录测试前价格规则（finally 恢复）
+    pre_rules = client.get("/api/pricing-rules", headers=hdr).json().get("rules") or []
+
+    # --- 假 Live 上游：只接受连接，回 setupComplete，然后挂住（门禁未拦截时测试会超时失败） ---
+    port = _free_port()
+    app = web.Application()
+
+    async def _ws(request):
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        await ws.send_json({"setupComplete": {}})
+        await asyncio.Event().wait()
+        return ws
+
+    app.router.add_get("/live", _ws)
+    loop = asyncio.new_event_loop()
+    runner = web.AppRunner(app)
+
+    def _run():
+        asyncio.set_event_loop(loop)
+        loop.run_until_complete(runner.setup())
+        site = web.TCPSite(runner, "127.0.0.1", port)
+        loop.run_until_complete(site.start())
+        loop.run_forever()
+
+    th = threading.Thread(target=_run, daemon=True)
+    th.start()
+    assert _wait_port(port, 10.0), "假 Live 上游没起来"
+    monkeypatch.setenv("RELAY_LIVE_WS_URL", f"ws://127.0.0.1:{port}/live")
+
+    def _stop_fake():
+        loop.call_soon_threadsafe(loop.stop)
+        th.join(timeout=5)
+        loop.run_until_complete(runner.cleanup())
+        loop.close()
+
+    # --- 价格规则（给 LIVE_M 绑，LIVE_FREE 不绑）---
+    client.post("/api/pricing-rules", headers=hdr, json={
+        "rules": pre_rules + [{
+            "rule": "live-213g", "request_fee": 0, "input_per_1k": 0.01,
+            "cache_hit_per_1k": 0.005, "output_per_1k": 0.02, "second_fee": 0.001
+        }]})
+
+    # --- 平台 + 两个 live 模型（LIVE_M 绑规则、LIVE_FREE 不绑）---
+    r = client.post("/api/providers", headers=hdr, json={
+        "platform": PROV, "name": "R213 Live Gates", "type": "openai",
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "api_keys": ["sk-213g"], "models": [LIVE_M, LIVE_FREE],
+        "extra": {
+            "model_kind": {LIVE_M: "live", LIVE_FREE: "live"},
+            "model_pricing_rule": {LIVE_M: "live-213g"}
+        }})
+    assert r.status_code == 200, r.text
+
+    KQ = "ke" + "y="
+
+    def expect_rejected(model, key):
+        """连 /v1/live，断言被门禁拒绝（4403）；error 帧可能因 TestClient 时序读不到，不再强求。"""
+        url = f"/v1/live?model={model}&" + KQ + key
+        try:
+            with client.websocket_connect(url) as ws:
+                _ = ws.receive_text()  # 可能拿到 error 帧，也可能直接抛 WebSocketDisconnect
+        except WebSocketDisconnect as e:
+            assert e.code == 4403, f"预期 4403（门禁拒绝），实际 {e.code}"
+            return
+        except Exception as e:
+            if "setupComplete" in str(e):
+                raise AssertionError(f"门禁失效：本应被拒却连上上游 {e}")
+            raise
+
+    def _find_audit(dkey_id):
+        for x in store.recent(20):
+            if x.get("in_format") == "live" and x.get("status") == "error" \
+                    and x.get("http_status") == 403 and x.get("dkey_id") == dkey_id:
+                return x
+        return None
+
+    # ===== 1) 余额门禁：key 余额扣成负数 → 拒连 =====
+    k = client.post("/api/keys", headers=hdr, json={"label": "r213neg", "balance": 0.01})
+    assert k.status_code == 200, k.text
+    dk_neg, kid_neg = k.json()["key"], k.json()["id"]
+    store.charge_key(kid_neg, 1.0)  # 余额变 -0.99
+
+    expect_rejected(LIVE_M, dk_neg)
+
+    bal_audit = _find_audit(kid_neg)
+    assert bal_audit, "余额门禁应写一条 403 审计行"
+    assert "[balance_exhausted]" in bal_audit.get("error", ""), bal_audit
+
+    # ===== 2) 模型绑定门禁：key 只绑 LIVE_FREE，连 LIVE_M → 拒连 =====
+    k2 = client.post("/api/keys", headers=hdr, json={"label": "r213bind", "models": [LIVE_FREE]})
+    assert k2.status_code == 200, k2.text
+    dk_bind, kid_bind = k2.json()["key"], k2.json()["id"]
+
+    expect_rejected(LIVE_M, dk_bind)
+
+    bind_audit = _find_audit(kid_bind)
+    assert bind_audit, "绑定门禁应写一条 403 审计行"
+    assert "[model_not_bound]" in bind_audit.get("error", ""), bind_audit
+
+    # 清理
+    _stop_fake()
+    with suppress(Exception):
+        client.post("/api/pricing-rules", headers=hdr, json={"rules": pre_rules})
+        client.delete(f"/api/providers/{PROV}", headers=hdr)
+        client.delete(f"/api/keys/{kid_neg}", headers=hdr)
+        client.delete(f"/api/keys/{kid_bind}", headers=hdr)
