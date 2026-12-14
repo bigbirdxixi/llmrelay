@@ -29,6 +29,14 @@
 - 效果：客户端只需填 llmrelay 名（配好模型绑定即可），setup.model 的「真实上游模型名」由 relay 兜底改写，Google 不再报 not found
 - 改动面：`app/live.py`（`_bridge` 内 `_rewrite_setup_model` + c2u 转发调用）；回归 test_r213_live_setup_model_rewrite（全名 setup 帧转发后平台前缀被去掉）+ test_r212_live_ws_bridge 回显断言同步改（setup.model 加 `models/` 前缀）
 
+### 修复：/v1/live 按轮计费 + 修正 token 字段（R213 补(3)，5 维度全按轮次结算）
+- 动机：Live 计费原本是**整场会话结束**一次性结算；且实测 token 全记 0（费用只来自秒费）——两处都要修
+- token 字段修正：Google Live 的 `usageMetadata` 输出字段是 **`responseTokenCount`**（不是 chat 的 `candidatesTokenCount`）；`_capture_usage` 改为读 `responseTokenCount`（保留 `candidatesTokenCount` 兜底），存规范键 `prompt/response/cached/total`，token 计费从此非 0
+- 按轮计费（`_turn_settle`）：u2c 每收到一轮 `generationComplete`/`turnComplete` 帧，记一条 `in_format=live` 请求行 + 原子扣费，计「本轮累计 − 上轮已计」的**增量**（5 维度全算：请求费/输入/缓存/输出/秒费×本轮时长）；所有轮之和 = 整场总用量（不重不漏）；**中途断连也把已完成轮结算掉**
+- 收尾段（tail）：会话结束时结「上一轮到结束」的剩余段；收尾段无生成动作 → **不收请求费**（只结剩余 token/时长增量），无费用且无未结 token 则不落行（避免噪声）；免费会话若有未结 token 仍写 0 费统计行
+- 价格规则会话开始解析一次（`reg.resolve_pricing`），改价只影响之后会话（同请求级口径）
+- 改动面：`app/live.py`（`_capture_usage` 字段修正 + `_bridge` 加 `_turn_settle` + u2c 触发 + 结尾 tail 收尾 + summary 读规范键/加 turns）；回归 test_r213_live_turn_billing（两轮增量 100/50 + 100/50，之和=整场，余额按轮扣）
+
 ### 新增：/v1/live Google Live API WebSocket 中继（R212，实时语音/音视频对话）
 - 动机：Google Live API（BidiGenerateContent）是有状态双向 WebSocket 长会话（语音进 → 语音/文本出，低延迟），既有请求级转发（key 轮换/GBN/计费/failover）承载不了；Hermes 语音聊天等要经中转接 live 模型
 - 用法：`ws(s)://host/v1/live?model=<聚合或平台模型>[&platform=<前缀>]`，鉴权 Authorization Bearer（SDK/Node 可设头）或 `?key=`（浏览器 WebSocket 设不了握手头）；客户端直接讲 Google Live JSON 协议（Setup/RealtimeInput/…），llmrelay 只做鉴权 + 模型路由 + key 钉定（会话开局选一次，会话内不轮换）+ 透传（零缓冲——音频帧即时转发不积攒）

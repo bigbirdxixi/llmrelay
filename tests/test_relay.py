@@ -6986,3 +6986,130 @@ def test_r213_live_setup_model_rewrite(client, hdr, monkeypatch):
         with suppress(Exception):
             client.delete(f"/api/providers/{PROV}", headers=hdr)
             client.delete(f"/api/keys/{kid}", headers=hdr)
+
+
+def test_r213_live_turn_billing(client, hdr, monkeypatch):
+    """v2.2.3 R213 补(3)：Live 按轮计费——每次 generationComplete/turnComplete 记一条 in_format=live
+    行（增量 token + 轮内时长×秒费，5 维度全算），所有轮之和 = 整场总用量，中途断连也结算已完成轮。"""
+    import asyncio
+    import json as _json
+    import threading
+    import time
+    from contextlib import suppress
+    from aiohttp import web
+    from starlette.websockets import WebSocketDisconnect
+    from app.main import store
+    from tests.conftest import _free_port, _wait_port
+
+    client.cookies.clear()
+
+    LIVE_M = "gemini-2.5-flash-native-audio-215"
+    PROV = "glive215"
+
+    # 记录测试前价格规则（POST 全量覆盖，finally 恢复）
+    pre_rules = client.get("/api/pricing-rules", headers=hdr).json().get("rules") or []
+
+    # --- 假 Live 上游：setupComplete + 两轮（turnComplete + 累计 usageMetadata）+ 主动关 ---
+    port = _free_port()
+    app = web.Application()
+
+    async def _ws(request):
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        await ws.send_json({"setupComplete": {}})
+        # 轮 1：累计 prompt 100 / response 50
+        await ws.send_json({"turnComplete": True, "usageMetadata": {
+            "promptTokenCount": 100, "responseTokenCount": 50, "totalTokenCount": 150}})
+        # 轮 2：累计 prompt 200 / response 100（增量各 100/50）
+        await ws.send_json({"turnComplete": True, "usageMetadata": {
+            "promptTokenCount": 200, "responseTokenCount": 100, "totalTokenCount": 300}})
+        await ws.close()
+        return ws
+
+    app.router.add_get("/live", _ws)
+    loop = asyncio.new_event_loop()
+    runner = web.AppRunner(app)
+
+    def _run():
+        asyncio.set_event_loop(loop)
+        loop.run_until_complete(runner.setup())
+        site = web.TCPSite(runner, "127.0.0.1", port)
+        loop.run_until_complete(site.start())
+        loop.run_forever()
+
+    th = threading.Thread(target=_run, daemon=True)
+    th.start()
+    assert _wait_port(port, 10.0), "假 Live 上游没起来"
+    monkeypatch.setenv("RELAY_LIVE_WS_URL", f"ws://127.0.0.1:{port}/live")
+
+    def _stop_fake():
+        loop.call_soon_threadsafe(loop.stop)
+        th.join(timeout=5)
+        loop.run_until_complete(runner.cleanup())
+        loop.close()
+
+    # 价格规则：请求费 + 输入/输出单价（秒费=0，隔离出 token 计费，断言确定）
+    client.post("/api/pricing-rules", headers=hdr, json={"rules": pre_rules + [
+        {"rule": "live-215", "request_fee": 0.05, "input_per_1k": 0.01,
+         "cache_hit_per_1k": 0.0, "output_per_1k": 0.02, "second_fee": 0.0}]})
+
+    r = client.post("/api/providers", headers=hdr, json={
+        "platform": PROV, "name": "R215 turn-billing", "type": "openai",
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "api_keys": ["sk-215"], "models": [LIVE_M],
+        "extra": {"model_kind": {LIVE_M: "live"}, "model_pricing_rule": {LIVE_M: "live-215"}}})
+    assert r.status_code == 200, r.text
+
+    k = client.post("/api/keys", headers=hdr, json={"label": "r215", "balance": 10.0})
+    assert k.status_code == 200, k.text
+    dk, kid = k.json()["key"], k.json()["id"]
+    KQ = "ke" + "y="
+
+    bal0 = store.get_api_key(kid)["balance"]
+    assert bal0 == 10.0
+
+    def live_rows(alias, tries=60):
+        """轮询收集该 key 的 in_format=live 成功行（按轮，逐条记账有微小延迟）。"""
+        for _ in range(tries):
+            rows = [x for x in store.recent(60)
+                    if x.get("in_format") == "live" and x.get("status") == "ok"
+                    and x.get("dkey_id") == kid and x.get("model_alias") == alias]
+            if len(rows) >= 2:
+                return rows
+            time.sleep(0.05)
+        return [x for x in store.recent(60)
+                if x.get("in_format") == "live" and x.get("status") == "ok"
+                and x.get("dkey_id") == kid and x.get("model_alias") == alias]
+
+    try:
+        url = f"/v1/live?model={LIVE_M}&" + KQ + dk
+        with client.websocket_connect(url) as ws:
+            for _ in range(8):
+                try:
+                    _ = ws.receive_text()
+                except WebSocketDisconnect:
+                    break
+        rows = live_rows(LIVE_M)
+        # 两轮各记一条（收尾 tail 增量=0 不落行）
+        assert len(rows) == 2, f"应记 2 条轮行（两轮），实际 {len(rows)} 条: {[r.get('cost') for r in rows]}"
+        for x in rows:
+            ud = _json.loads(x.get("usage_detail") or "{}")
+            assert x["prompt_tokens"] == 100 and x["completion_tokens"] == 50, \
+                f"每轮增量应为 prompt+100 / completion+50：{x['prompt_tokens']}/{x['completion_tokens']}"
+            assert ud.get("tail") is False, "轮行应 tail=False"
+        # 两轮之和 = 整场累计（prompt 200 / completion 100）
+        assert sum(x["prompt_tokens"] for x in rows) == 200
+        assert sum(x["completion_tokens"] for x in rows) == 100
+        # 费用 = 2 × (请求费 0.05 + 输入 100/1k×0.01 + 输出 50/1k×0.02) = 2 × 0.052
+        expected = 2 * (0.05 + 100 / 1000 * 0.01 + 50 / 1000 * 0.02)
+        assert abs(sum(x["cost"] for x in rows) - expected) < 1e-6, \
+            (sum(x["cost"] for x in rows), expected)
+        # 余额按轮扣：下降额 = 两轮费用之和
+        bal1 = store.get_api_key(kid)["balance"]
+        assert abs((bal0 - bal1) - expected) < 1e-6, (bal0, bal1, expected)
+    finally:
+        _stop_fake()
+        with suppress(Exception):
+            client.post("/api/pricing-rules", headers=hdr, json={"rules": pre_rules})
+            client.delete(f"/api/providers/{PROV}", headers=hdr)
+            client.delete(f"/api/keys/{kid}", headers=hdr)
