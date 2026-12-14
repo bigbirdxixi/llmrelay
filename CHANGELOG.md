@@ -37,6 +37,12 @@
 - 价格规则会话开始解析一次（`reg.resolve_pricing`），改价只影响之后会话（同请求级口径）
 - 改动面：`app/live.py`（`_capture_usage` 字段修正 + `_bridge` 加 `_turn_settle` + u2c 触发 + 结尾 tail 收尾 + summary 读规范键/加 turns）；回归 test_r213_live_turn_billing（两轮增量 100/50 + 100/50，之和=整场，余额按轮扣）
 
+### 修复：/v1/live 按轮判定 + 二进制帧 + 每轮日志（R213 补(4)(5)(6)，根治生产按轮不触发）
+- 补(4) 轮结束判定改 presence：真实 Google Live 帧里 `turnComplete`/`generationComplete` 常序列化为**空对象 `{}`**（protobuf 空消息），Python 里 `{}` 是假值 → 旧 `frame.get("turnComplete") or ...` 判真失败 → 生产按轮从未触发（每场只 1 条 tail、token 全 0）。改按 key 是否存在判定（`"turnComplete" in ...`）；回归 test_r213_live_turn_empty_obj
+- 补(5) 每轮结算加 WARNING 日志：`live 轮结算 turn=N 增量 p/r/c 本段Xs cost=…`，dock 日志每轮可见（用户要「每轮出日志」）
+- 补(6) 二进制帧同样抓 token + 触发按轮（**生产真因**）：demo 实测 Google Live 帧（含 usageMetadata/turnComplete 控制帧）经 websockets **以二进制(bytes)下发**，旧代码只在文本帧分支做 JSON 解析 → 生产 token 全 0、按轮不触发。抽 `_on_u2c_frame(text)`（JSON 解析+抓 usageMetadata+presence 判轮+前 40 帧结构诊断日志），**bytes 与 str 两个分支都调它**（bytes 先 `decode("utf-8","replace")`）；纯二进制音频（非 JSON）解析失败即原样放行不影响转发；回归 test_r213_live_turn_binary_frames
+- 验证：单测（fake 二进制上游 → 按轮行 + token + 扣费 + 轮结算日志）全绿；生产 demo 帧形态确认（🗼[BINARY] + serverContent.usageMetadata.responseTokenCount + turnComplete）
+
 ### 新增：/v1/live Google Live API WebSocket 中继（R212，实时语音/音视频对话）
 - 动机：Google Live API（BidiGenerateContent）是有状态双向 WebSocket 长会话（语音进 → 语音/文本出，低延迟），既有请求级转发（key 轮换/GBN/计费/failover）承载不了；Hermes 语音聊天等要经中转接 live 模型
 - 用法：`ws(s)://host/v1/live?model=<聚合或平台模型>[&platform=<前缀>]`，鉴权 Authorization Bearer（SDK/Node 可设头）或 `?key=`（浏览器 WebSocket 设不了握手头）；客户端直接讲 Google Live JSON 协议（Setup/RealtimeInput/…），llmrelay 只做鉴权 + 模型路由 + key 钉定（会话开局选一次，会话内不轮换）+ 透传（零缓冲——音频帧即时转发不积攒）

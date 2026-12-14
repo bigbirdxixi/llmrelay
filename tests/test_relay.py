@@ -7206,3 +7206,101 @@ def test_r213_live_turn_empty_obj(client, hdr, monkeypatch):
             client.post("/api/pricing-rules", headers=hdr, json={"rules": pre_rules})
             client.delete(f"/api/providers/{PROV}", headers=hdr)
             client.delete(f"/api/keys/{kid}", headers=hdr)
+
+
+def test_r213_live_turn_binary_frames(client, hdr, monkeypatch):
+    """v2.2.3 R213 补(6)：真实 Google Live 帧经 websockets 以二进制(bytes)下发，
+    u2c 泵 bytes 分支须解码 JSON 后同样抓 token + 触发按轮（此前只在 str 分支做 → 生产全 0）。"""
+    import asyncio
+    import json as _json
+    import threading
+    from contextlib import suppress
+    from aiohttp import web
+    from starlette.websockets import WebSocketDisconnect
+    from app.main import store
+    from tests.conftest import _free_port, _wait_port
+
+    client.cookies.clear()
+    LIVE_M = "gemini-2.5-flash-native-audio-215"
+    PROV = "glive215b"
+    pre_rules = client.get("/api/pricing-rules", headers=hdr).json().get("rules") or []
+
+    port = _free_port()
+    app = web.Application()
+
+    async def _ws(request):
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        # 二进制下发：JSON 控制帧 + 累计 usageMetadata（serverContent.turnComplete 空对象形态）
+        await ws.send_bytes(_json.dumps({"setupComplete": {}}).encode())
+        await ws.send_bytes(_json.dumps({"serverContent": {
+            "turnComplete": {},
+            "usageMetadata": {"promptTokenCount": 120, "responseTokenCount": 30,
+                              "totalTokenCount": 150}}}).encode())
+        await ws.close()
+        return ws
+
+    app.router.add_get("/live", _ws)
+    loop = asyncio.new_event_loop()
+    runner = web.AppRunner(app)
+
+    def _run():
+        asyncio.set_event_loop(loop)
+        loop.run_until_complete(runner.setup())
+        site = web.TCPSite(runner, "127.0.0.1", port)
+        loop.run_until_complete(site.start())
+        loop.run_forever()
+
+    th = threading.Thread(target=_run, daemon=True)
+    th.start()
+    assert _wait_port(port, 10.0), "假 Live 上游没起来"
+    monkeypatch.setenv("RELAY_LIVE_WS_URL", f"ws://127.0.0.1:{port}/live")
+
+    def _stop_fake():
+        loop.call_soon_threadsafe(loop.stop)
+        th.join(timeout=5)
+        loop.run_until_complete(runner.cleanup())
+        loop.close()
+
+    client.post("/api/pricing-rules", headers=hdr, json={"rules": pre_rules + [
+        {"rule": "live-215b", "request_fee": 0.0, "input_per_1k": 0.01,
+         "cache_hit_per_1k": 0.0, "output_per_1k": 0.02, "second_fee": 0.0}]})
+    r = client.post("/api/providers", headers=hdr, json={
+        "platform": PROV, "name": "R215b binary", "type": "openai",
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "api_keys": ["sk-215b"], "models": [LIVE_M],
+        "extra": {"model_kind": {LIVE_M: "live"}, "model_pricing_rule": {LIVE_M: "live-215b"}}})
+    assert r.status_code == 200, r.text
+    k = client.post("/api/keys", headers=hdr, json={"label": "r215b", "balance": 10.0})
+    dk, kid = k.json()["key"], k.json()["id"]
+    KQ = "ke" + "y="
+
+    try:
+        url = f"/v1/live?model={LIVE_M}&" + KQ + dk
+        with client.websocket_connect(url) as ws:
+            try:
+                ws.receive()
+            except WebSocketDisconnect:
+                pass
+        # 按轮行在 _turn_settle 里同步写库；留微小轮询窗口
+        import time as _time
+        deadline = _time.time() + 5
+        rows = []
+        while _time.time() < deadline:
+            rows = [x for x in store.recent(40)
+                    if x.get("in_format") == "live" and x.get("dkey_id") == kid
+                    and x.get("model_alias") == LIVE_M and x.get("status") == "ok"]
+            if rows:
+                break
+            _time.sleep(0.1)
+        assert rows, f"二进制帧应触发按轮行，实际 ok 行 0"
+        total_prompt = sum(x.get("prompt_tokens") or 0 for x in rows)
+        total_completion = sum(x.get("completion_tokens") or 0 for x in rows)
+        assert total_prompt == 120, f"二进制帧的 prompt 应为 120，实际 {total_prompt}"
+        assert total_completion == 30, f"二进制帧的 completion 应为 30，实际 {total_completion}"
+    finally:
+        _stop_fake()
+        with suppress(Exception):
+            client.post("/api/pricing-rules", headers=hdr, json={"rules": pre_rules})
+            client.delete(f"/api/providers/{PROV}", headers=hdr)
+            client.delete(f"/api/keys/{kid}", headers=hdr)
