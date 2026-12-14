@@ -340,6 +340,10 @@ async def _bridge(ws, up_ws, up, kidx: int, user: dict, client_model: str,
                 state.store.charge_key(int(user["_key_id"]), total)
             except Exception:
                 log.exception("live 按轮扣费失败 key=%s turn=%d", user.get("_key_id"), bill["turns"])
+        if not tail:
+            log.warning(
+                "live 轮结算 turn=%d 增量 p=%d r=%d c=%d 本段 %.1fs cost=%.4f",
+                bill["turns"], d_prompt, d_resp, d_cached, d_dur, total)
 
     def _rewrite_setup_model(text: str) -> str:
         """若本帧是 Google Live setup（含 setup.model 或顶层 model），把模型值改写为
