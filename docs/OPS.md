@@ -437,8 +437,14 @@ ws.onmessage = e => { /* setupComplete / serverContent …（Google Live 协议�
 - key 钉定：会话开局选一次上游 key（走 next_key 分级冷却），会话内不轮换；上游 401/403 记冷却，
   下次会话换 key。
 - 断连 = 会话结束（音频不可重传，无 GBN/续传）；任一侧关闭 → 转告另一侧。
-- 计费 v1 = 只记日志：relay 日志「live 会话结束 [平台] user=… model=… key#N dur=…s 帧 in/out/close=…」
-  （音频 token 价格表留后续版本）。
+- 计费（v2.2.3 R213）= **按你绑定的价格规则原样计费**（同 chat 5 字段口径，会话结束一次性结算）：
+  token 数取上游 `usageMetadata` 会话级累计（`promptTokenCount`→输入费、`candidatesTokenCount`→输出费、
+  `cachedContentTokenCount`→缓存命中费）；会话墙钟时长→秒费（`second_fee` 元/秒）；每次会话→请求费。
+  规则里填了哪几项就按哪几项算；未绑定 / 全 0 = 免费只统计。会话结束写一条 `in_format=live` 请求行
+  （进用量/费用统计 + `usage_detail` 留痕：时长/收发帧/字节/token/关闭原因）并原子扣减下游 key 余额。
+  **给 Live 模型计费 = 到「设置 → 价格规则」建一条规则（填 token 单价或秒费）→「编辑平台」弹窗该
+  live 模型行选这条规则**。relay 日志仍打「live 会话结束 [平台] user=… model=… key#N dur=…s
+  帧 in/out 字节 in/out tok in/out cache=… close=…」供核对。
 - 环境变量（可省）：`RELAY_LIVE_IDLE_TIMEOUT_S`（缺省 600，会话空闲主动关；nginx 侧 read_timeout 要 ≥ 它）；
   `RELAY_LIVE_WS_HEARTBEAT`（缺省 60，上游 ws 心跳）；`RELAY_LIVE_WS_URL`（缺省 Google BidiGenerateContent，
   测试注假上游用）；`RELAY_LIVE_CONNECT_TIMEOUT_S`（缺省 45，上游开局握手限时——3 次全超时仍发
@@ -456,6 +462,7 @@ ws.onmessage = e => { /* setupComplete / serverContent …（Google Live 协议�
 
 ---
 
-*变更：R212（2026-12-13）——本手册增 §9 Live 实时对话中继（/v1/live）+ §4 WebSocket 反代节。
+*变更：R213（2026-12-13）——§9 Live 计费从「v1 只记日志」升级为「按绑定价格规则原样计费（token + 秒费 + 请求费，同 chat 5 字段口径）」。
+R212（2026-12-13）——本手册增 §9 Live 实时对话中继（/v1/live）+ §4 WebSocket 反代节。
 R202（2026-12-04）——compose 内置 PG sidecar 编排（with-postgres）；本手册增 §3.1 sidecar 段、§5.4 WSL 本地验证 PG、§8 生产 PG 行。
 R201（2026-12-04）——合并 `DEPLOY.md` + `docs/pg-cutover-runbook.md` 为本手册，两文件删除。*

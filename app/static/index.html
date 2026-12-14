@@ -1318,7 +1318,7 @@ async function renderOverview(){
         <div class="s">缓存费 ¥/1K × 缓存命中</div></div>
       <div class="op">+</div>
       <div class="kpi"><div class="k">秒费</div><div class="v">${fmtMoney(pc.cost_second||0)}</div>
-        <div class="s">单价 ¥/秒 × 视频/转写时长（非文本）</div></div>
+        <div class="s">单价 ¥/秒 × 视频/转写/Live 会话时长（非文本）</div></div>
       <div class="op eq">=</div>
       <div class="kpi total"><div class="k">当天费用</div><div class="v">${fmtMoney(pc.cost)}</div>
         <div class="s">单次均价 ${fmtMoney(pc.cost_per_request)} · 今日 0 点起 · 成功才计费</div></div>
@@ -1664,7 +1664,7 @@ function renderModelReasoning(){
     const rulOpts = [["", "— 无规则（免费） —"]]
       .concat((S.pricingRules || []).map(n => [n, n]))
       .map(([v,l]) => `<option value="${esc(v)}" ${(S.editRule[m] || "") === v ? "selected" : ""}>${esc(l)}</option>`).join("");
-    const ruleSel = `<select class="mprule" title="价格规则：选中后该模型的成功调用按此规则的五项价格计费（设置 → 价格规则 维护）" onchange="ruleChanged(this)">${rulOpts}</select>`;
+    const ruleSel = `<select class="mprule" title="${k === "live" ? "价格规则：Live 实时对话按此规则原样计费（同 chat 5 字段口径，会话结束结算）——token 数取上游 usageMetadata → 输入/输出/缓存费，会话时长 → 秒费，每次会话 → 请求费；填了哪几项就按哪几项算，未选/全 0 = 免费只统计（设置 → 价格规则 维护）" : "价格规则：选中后该模型的成功调用按此规则的五项价格计费（设置 → 价格规则 维护）"}" onchange="ruleChanged(this)">${rulOpts}</select>`;
     return `<div class="mrow" data-model="${esc(m)}">
       <button class="mdel" title="删除这个模型（连同其价格规则绑定）" onclick="delModel('${esc(m)}')">×</button>
       <div class="mbody">
@@ -2359,7 +2359,7 @@ async function renderUsage(){
           <div class="s">缓存费 ¥/1K × 缓存命中</div></div>
         <div class="op">+</div>
         <div class="kpi"><div class="k">秒费</div><div class="v">${fmtMoney(p.cost_second||0)}</div>
-          <div class="s">单价 ¥/秒 × 视频/转写时长（非文本）</div></div>
+          <div class="s">单价 ¥/秒 × 视频/转写/Live 会话时长（非文本）</div></div>
         <div class="op eq">=</div>
         <div class="kpi total"><div class="k">区间费用</div><div class="v">${fmtMoney(p.cost)}</div>
           <div class="s">单次均价 ${fmtMoney(p.cost_per_request)} · 成功调用才计费</div></div>
@@ -3302,6 +3302,7 @@ async function renderSettings(){
       <div class="dim" style="font-size:12px;margin-top:8px;line-height:1.8">
         计费口径：只对<b>成功</b>调用计费（失败请求 0 费用）；输入费只算「未缓存输入」（prompt − 缓存命中），缓存命中部分按缓存命中费单独计。<br>
         非文本模型：视频/音频转写按「秒费（元/秒 × 时长）」——视频取请求 seconds、转写取上游响应时长；图片按次 = 请求费，TTS 按字数 = 输入费（元/1K 输入 token）。<br>
+        <b>Live 实时对话</b>（/v1/live 中继的 Gemini 原生音频模型）<b>按你绑定的价格规则原样计费</b>（同 chat 端点 5 字段口径，会话结束一次性结算）：token 数取上游 usageMetadata 会话级累计 → 算 输入费/输出费/缓存命中费；会话时长 → 算 秒费（元/秒 × 会话秒数）；每次会话固定费 → 请求费。规则里填了哪几项就按哪几项算（全 0 项不贡献费用）；未绑定 / 全 0 = 免费只统计。会话结束写一条 <span class="mono">in_format=live</span> 请求（含时长/收发帧/字节/token/关闭原因）并原子扣减下游 key 余额。给 Live 模型绑定价格规则 = 在「编辑平台」弹窗该模型行选一条规则。<br>
         保存后立即生效（热加载）；改规则只影响之后的请求（记账时冻结当时规则价）。保存是整表覆盖——删掉某规则再保存 = 该规则作废，各平台里指向它的绑定会被自动清理。
       </div>
     </div>`;

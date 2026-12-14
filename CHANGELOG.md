@@ -4,6 +4,16 @@
 
 ## [2.2.3] - 2026-12-13
 
+### 新增：Live 会话计费（R213，/v1/live 按绑定价格规则扣费 + 进统计）
+- 动机：R212 定案「计费 v1 = 只记日志」，用户要求把 live 模型计费页做上——Live 会话要真正扣费并进用量/费用统计
+- 现语义：Live 会话结束**按用户绑定的价格规则原样计费**（同 chat 端点 5 字段口径，一次性结算），**不写死「只按秒」**：
+  - 计量来源（会话结束抓一次）：token 数取上游 `usageMetadata` 会话级累计（`promptTokenCount` → 输入费、`candidatesTokenCount` → 输出费、`cachedContentTokenCount` → 缓存命中费，`_capture_usage` 抓顶层或 `serverContent` 下的 usageMetadata、取最后非空值 = 会话累计总数）；会话墙钟时长（秒）→ 秒费（元/秒 × 秒）；每次会话 → 请求费
+  - 规则里填了哪几项就按哪几项算（全 0 项不贡献费用）；未绑定 / 规则全 0 = 免费只统计（与既有请求级计费口径完全一致）
+  - 会话结束写 `requests` 表（`in_format=live`，带 prompt/completion/cached/total tokens + 时长/收发帧/字节/关闭原因进 `usage_detail`）+ 原子扣减下游 key 余额（`charge_key`，可扣成负数 → 下次会话入口预检拦截，同请求级）；记账失败不影响会话结束（`try/except` 兜底，同 `gateway.record`）
+- 计费页面：设置 → 价格规则（既有 5 字段含 `second_fee`）给 live 模型绑规则；「编辑平台」弹窗 live 类型模型行的价格规则下拉带「按规则原样计费」悬停说明；概览/用量「秒费」KPI 与费用构成堆叠（`cost_second`）自然含 live 会话费用
+- 改动面：`app/live.py`（`_capture_usage` + `state_box["usage"]` + `_bridge` 返回会话摘要 + `_bill_live_session` 全 5 字段结算与扣费）+ `app/static/index.html`（价格规则面板 Live 说明 + live 类型模型行价格规则下拉提示 + 概览/用量 KPI 秒费提示补 Live）
+- 回归测试 R213（test_r213_live_billing：假 Live 上游回 `usageMetadata` → 绑「token + 秒费」价格规则，会话结束写 `in_format=live` 请求行（cost_second/cost_input/cost_output 分项）+ 余额扣减；未绑定 → 免费 0 费用只统计；`usageMetadata` 解析不影响透传）
+
 ### 新增：/v1/live Google Live API WebSocket 中继（R212，实时语音/音视频对话）
 - 动机：Google Live API（BidiGenerateContent）是有状态双向 WebSocket 长会话（语音进 → 语音/文本出，低延迟），既有请求级转发（key 轮换/GBN/计费/failover）承载不了；Hermes 语音聊天等要经中转接 live 模型
 - 用法：`ws(s)://host/v1/live?model=<聚合或平台模型>[&platform=<前缀>]`，鉴权 Authorization Bearer（SDK/Node 可设头）或 `?key=`（浏览器 WebSocket 设不了握手头）；客户端直接讲 Google Live JSON 协议（Setup/RealtimeInput/…），llmrelay 只做鉴权 + 模型路由 + key 钉定（会话开局选一次，会话内不轮换）+ 透传（零缓冲——音频帧即时转发不积攒）

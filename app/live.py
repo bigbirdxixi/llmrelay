@@ -73,6 +73,36 @@ def _ws_heartbeat() -> float:
         return 60.0
 
 
+def _capture_usage(state_box: dict, text_frame: str) -> None:
+    """v2.2.3 R213：从上游 JSON 帧抓 usageMetadata（Google Live 会话级累计用量），
+    存进 state_box["usage"]（取最后一次非空值 = 会话累计总数）。
+
+    usageMetadata 是 BidiGenerateContentServerMessage 的顶层字段，也可能挂在
+    serverContent 下；解析失败 / 非 JSON 帧（音频等）一律静默跳过，绝不影响透传。
+    抓取的字段：promptTokenCount / candidatesTokenCount（=completion）/
+    cachedContentTokenCount / totalTokenCount。"""
+    try:
+        frame = json.loads(text_frame)
+    except (ValueError, TypeError):
+        return
+    if not isinstance(frame, dict):
+        return
+    um = frame.get("usageMetadata")
+    if not um and isinstance(frame.get("serverContent"), dict):
+        um = frame["serverContent"].get("usageMetadata")
+    if not isinstance(um, dict):
+        return
+    merged = state_box.get("usage") or {}
+    for k in ("promptTokenCount", "candidatesTokenCount",
+              "cachedContentTokenCount", "totalTokenCount"):
+        v = um.get(k)
+        if isinstance(v, int) and v > 0:
+            merged[k] = v
+    if merged:
+        state_box["usage"] = merged
+
+
+
 async def handle(websocket, state) -> None:
     """app.websocket('/v1/live') 入口：鉴权 → 模型路由 → key 钉定 → 双向透传。"""
     from . import reasoning as R
@@ -124,6 +154,8 @@ async def handle(websocket, state) -> None:
 
     await websocket.accept()
     started = time.time()
+    _c = getattr(websocket, "client", None)
+    client_ip = (getattr(_c, "host", "") or "") if _c else ""
 
     # 5) 上游连接（websockets client；平台 proxy → proxy=URL；连接失败先换下一把 key，重试 3 次）
     url = _live_ws_url()
@@ -175,18 +207,82 @@ async def handle(websocket, state) -> None:
         return
 
     async with up_ws:
-        await _bridge(websocket, up_ws, up, kidx, user, model, up_model, started)
+        summary = await _bridge(websocket, up_ws, up, kidx, user, model, up_model, started)
+    _bill_live_session(state, reg, user, up, up_model, model, kidx, summary, client_ip)
+
+
+def _bill_live_session(state, reg, user, up, up_model, client_model, kidx, summary, client_ip) -> None:
+    """v2.2.3 R213：Live 会话计费——**按你绑定的价格规则原样计费**（5 字段全算，同 chat 端点口径），
+    写 requests 表（in_format=live）+ 原子扣减下游 key 余额。
+
+    计量来源（会话结束一次性）：
+    - token 数：上游 usageMetadata 会话级累计（prompt/candidates/cached，_capture_usage 抓取）
+      → 对应 input_per_1k / output_per_1k / cache_hit_per_1k
+    - 会话墙钟时长（秒）→ 对应 second_fee（元/秒 × 会话时长）
+    - 每次会话固定费 → 对应 request_fee
+
+    规则里填了哪几个字段就按哪几个算（全 0 字段 = 不贡献费用），与既有请求级计费完全一致；
+    未绑定 / 规则全 0 → 免费只统计。记账失败不影响会话结束（同 gateway.record：try/except 兜底）。"""
+    from . import pricing as P
+    store = state.store
+    dur = float((summary or {}).get("dur") or 0.0)
+    prompt_tokens = int((summary or {}).get("prompt_tokens") or 0)
+    completion_tokens = int((summary or {}).get("completion_tokens") or 0)
+    cached_tokens = int((summary or {}).get("cached_tokens") or 0)
+    prices = reg.resolve_pricing(client_model, up.platform, up_model) if reg else None
+    total, creq, cin, ccache, cout, csec = P.cost_for(
+        prices,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        cached_tokens=cached_tokens,
+        seconds=dur,
+    )
+    usage_detail = json.dumps({
+        "kind": "live",
+        "dur_s": round(dur, 1),
+        "frames_in": (summary or {}).get("frames_in", 0),
+        "frames_out": (summary or {}).get("frames_out", 0),
+        "in_bytes": (summary or {}).get("in_bytes", 0),
+        "out_bytes": (summary or {}).get("out_bytes", 0),
+        "close_reason": (summary or {}).get("close_reason", ""),
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "cached_tokens": cached_tokens,
+        "billed_seconds": round(dur, 1),
+    }, ensure_ascii=False)
+    try:
+        store.record(
+            status="ok", platform=up.platform, model=up_model, in_format="live",
+            model_alias=client_model, stream=1, http_status=200,
+            latency_ms=int(dur * 1000), client_ip=(client_ip or "")[:64],
+            user_id=user.get("id"), dkey_id=user.get("_key_id"),
+            key_index=kidx,
+            prompt_tokens=prompt_tokens, completion_tokens=completion_tokens,
+            total_tokens=int((summary or {}).get("total_tokens") or 0),
+            cached_tokens=cached_tokens,
+            cost=total, cost_req=creq, cost_input=cin,
+            cost_cache=ccache, cost_output=cout, cost_second=csec,
+            usage_detail=usage_detail,
+        )
+    except Exception:
+        log.exception("live 会话记账失败 model=%s", client_model)
+    if total > 0 and user.get("_key_id"):
+        try:
+            store.charge_key(int(user["_key_id"]), total)
+        except Exception:
+            log.exception("live 会话扣费失败 key=%s", user["_key_id"])
 
 
 async def _bridge(ws, up_ws, up, kidx: int, user: dict, client_model: str,
-                  up_model: str, started: float) -> None:
-    """双向透传 + 空闲看门狗 + 会话结束日志（R212 计费 v1 = 只记日志，不进价格表）。
+                  up_model: str, started: float) -> dict:
+    """双向透传 + 空闲看门狗 + 会话结束日志 + 计费（R213）。
 
     零缓冲设计：音频帧即时转发不积攒（Live 协议音频不可重传，缓冲只会吃内存不增益）。
     """
 
     idle_s = _idle_timeout()
-    state_box = {"last": time.time(), "in": 0, "out": 0, "close_reason": ""}
+    state_box = {"last": time.time(), "in": 0, "out": 0,
+                 "in_bytes": 0, "out_bytes": 0, "usage": {}, "close_reason": ""}
 
     async def pump_c2u() -> None:
         """客户端 → 上游（Live 协议 JSON 文本帧；二进制帧关闭——音频须 base64 进 RealtimeInput）。"""
@@ -207,6 +303,7 @@ async def _bridge(ws, up_ws, up, kidx: int, user: dict, client_model: str,
                 if msg.get("text") is not None:
                     state_box["last"] = time.time()
                     state_box["in"] += 1
+                    state_box["in_bytes"] += len(msg["text"])
                     try:
                         await up_ws.send(msg["text"])
                     except Exception as e:
@@ -248,11 +345,14 @@ async def _bridge(ws, up_ws, up, kidx: int, user: dict, client_model: str,
                 log.debug("live u2c recv BINARY %d bytes", len(raw))
                 state_box["last"] = time.time()
                 state_box["out"] += 1
+                state_box["out_bytes"] += len(raw)
                 await ws.send_bytes(raw)
             elif isinstance(raw, str):
                 log.debug("live u2c recv TEXT %d bytes: %s", len(raw), raw[:120])
                 state_box["last"] = time.time()
                 state_box["out"] += 1
+                state_box["out_bytes"] += len(raw)
+                _capture_usage(state_box, raw)
                 await ws.send_text(raw)
             # websockets 把 PING/PONG 内部消化，recv() 只返回 TEXT/BINARY；其它类型不可见
 
@@ -284,7 +384,22 @@ async def _bridge(ws, up_ws, up, kidx: int, user: dict, client_model: str,
     except Exception:
         log.exception("live 桥接异常 [%s] model=%s", up.platform, client_model)
     dur = time.time() - started
-    log.info("live 会话结束 [%s] user=%s model=%s up=%s/%s key#%d dur=%.1fs 帧 in=%d out=%d close=%s",
+    usage = state_box.get("usage") or {}
+    summary = {
+        "dur": dur,
+        "frames_in": state_box["in"], "frames_out": state_box["out"],
+        "in_bytes": state_box["in_bytes"], "out_bytes": state_box["out_bytes"],
+        "close_reason": state_box["close_reason"] or "done",
+        # Google Live 会话级累计用量（上游 usageMetadata，最后值）
+        "prompt_tokens": int(usage.get("promptTokenCount") or 0),
+        "completion_tokens": int(usage.get("candidatesTokenCount") or 0),
+        "cached_tokens": int(usage.get("cachedContentTokenCount") or 0),
+        "total_tokens": int(usage.get("totalTokenCount") or 0),
+    }
+    log.info("live 会话结束 [%s] user=%s model=%s up=%s/%s key#%d dur=%.1fs 帧 in=%d out=%d 字节 in=%d out=%d tok in=%d out=%d cache=%d close=%s",
              up.platform, user.get("email") or user.get("id"), client_model,
              up.platform, up_model, kidx, dur, state_box["in"], state_box["out"],
-             state_box["close_reason"] or "done")
+             state_box["in_bytes"], state_box["out_bytes"],
+             summary["prompt_tokens"], summary["completion_tokens"], summary["cached_tokens"],
+             summary["close_reason"])
+    return summary

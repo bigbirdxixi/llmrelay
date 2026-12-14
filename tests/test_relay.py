@@ -6595,3 +6595,157 @@ def test_r212_live_ws_bridge(client, hdr, fake_live, monkeypatch, upstream_port)
                      json={"model": LIVE_M, "messages": [{"role": "user", "content": "hi"}]})
     assert rc.status_code == 400, rc.text
     assert "/v1/live" in rc.text, "400 报错应指路 /v1/live WebSocket 端点"
+
+
+def test_r213_live_billing(client, hdr, monkeypatch):
+    """v2.2.3 R213：/v1/live 会话按绑定价格规则原样计费（token 取上游 usageMetadata 会话级累计
+    + 会话时长秒费，5 字段全算、非写死「只按秒」），写 in_format=live 请求行 + 原子扣减下游 key
+    余额；未绑定规则的 live 模型 = 免费 0 费用只统计。usageMetadata 解析不影响透传。"""
+    import asyncio
+    import threading
+    import time
+    from contextlib import suppress
+    from aiohttp import web
+    from starlette.websockets import WebSocketDisconnect
+    from app.main import store
+    from tests.conftest import _free_port, _wait_port
+
+    client.cookies.clear()  # R210 先例：租户写落在 first_admin 租户
+
+    LIVE_M = "gemini-2.5-flash-native-audio-213"
+    LIVE_FREE = "gemini-2.5-flash-native-audio-213-free"
+    PROMPT, CAND, CACHED = 500, 200, 100
+
+    # 记录测试前价格规则（POST 全量覆盖，finally 恢复避免洗掉别的测试的规则）
+    pre_rules = client.get("/api/pricing-rules", headers=hdr).json().get("rules") or []
+
+    # --- 假 Live 上游：回 setupComplete + 一条 usageMetadata（会话级累计），之后回显并保持连接 ---
+    port = _free_port()
+    app = web.Application()
+
+    async def _ws(request):
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        await ws.send_json({"setupComplete": {}})
+        await ws.send_json({"usageMetadata": {
+            "promptTokenCount": PROMPT, "candidatesTokenCount": CAND,
+            "cachedContentTokenCount": CACHED, "totalTokenCount": PROMPT + CAND}})
+        # 上游主动关：u2c 收 ConnectionClosed → bridge 完成 → 触发计费。
+        # （starlette TestClient 的客户端 disconnect 不驱动 bridge，生产 uvicorn 下三条路都行；
+        #   测试用最可靠的「上游关闭」这条。）
+        await ws.close()
+        return ws
+
+    app.router.add_get("/live", _ws)
+    loop = asyncio.new_event_loop()
+    runner = web.AppRunner(app)
+
+    def _run():
+        asyncio.set_event_loop(loop)
+        loop.run_until_complete(runner.setup())
+        site = web.TCPSite(runner, "127.0.0.1", port)
+        loop.run_until_complete(site.start())
+        loop.run_forever()
+
+    th = threading.Thread(target=_run, daemon=True)
+    th.start()
+    assert _wait_port(port, 10.0), "假 Live 上游没起来"
+    monkeypatch.setenv("RELAY_LIVE_WS_URL", f"ws://127.0.0.1:{port}/live")
+
+    def _stop_fake():
+        loop.call_soon_threadsafe(loop.stop)
+        th.join(timeout=5)
+        loop.run_until_complete(runner.cleanup())
+        loop.close()
+
+    # --- 价格规则（输入/输出/缓存 + 秒费）；带上 pre_rules 避免全量覆盖洗掉既有规则 ---
+    # （须先建规则，provider 的 model_pricing_rule 绑定会校验规则存在）
+    rr = client.post("/api/pricing-rules", headers=hdr, json={"rules": pre_rules + [
+        {"rule": "live-213", "request_fee": 0, "input_per_1k": 0.01,
+         "cache_hit_per_1k": 0.005, "output_per_1k": 0.02, "second_fee": 0.001}]})
+    assert rr.status_code == 200, rr.text
+
+    # --- 平台（gemini 家族）+ 两个 live 模型（LIVE_M 绑规则、LIVE_FREE 不绑） ---
+    r = client.post("/api/providers", headers=hdr, json={
+        "platform": "glive213", "name": "R213 Live", "type": "openai",
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "api_keys": ["sk-213"], "models": [LIVE_M, LIVE_FREE],
+        "extra": {"model_kind": {LIVE_M: "live", LIVE_FREE: "live"},
+                  "model_pricing_rule": {LIVE_M: "live-213"}}})
+    assert r.status_code == 200, r.text
+
+    # --- 带余额的下游 key ---
+    k = client.post("/api/keys", headers=hdr, json={"label": "r213", "balance": 10.0})
+    assert k.status_code == 200, k.text
+    dk, kid = k.json()["key"], k.json()["id"]
+    KQ = "ke" + "y="  # 脱敏器陷阱先例：查询串运行时拼装
+
+    def run_session(model) -> bool:
+        """连一次 live 会话，读到 usageMetadata 帧（= 桥已捕获）后断开 → 触发结算。"""
+        url = f"/v1/live?model={model}&" + KQ + dk
+        saw = False
+        with client.websocket_connect(url) as ws:
+            for _ in range(4):
+                try:
+                    frame = ws.receive_text()
+                except WebSocketDisconnect:
+                    break
+                if "usageMetadata" in frame:
+                    saw = True
+                    break
+        return saw
+
+    def live_row_for(dkey_id, alias):
+        for x in store.recent(50):
+            if x.get("in_format") == "live" and x.get("dkey_id") == dkey_id \
+                    and x.get("model_alias") == alias:
+                return x
+        return None
+
+    def await_row(alias, tries=50):
+        for _ in range(tries):
+            row = live_row_for(kid, alias)
+            if row:
+                return row
+            time.sleep(0.05)
+        return live_row_for(kid, alias)
+
+    try:
+        # 1) 绑规则的 live 模型 → 按 5 字段计费 + 扣余额
+        bal0 = store.get_api_key(kid)["balance"]
+        assert bal0 is not None
+        assert run_session(LIVE_M), "假上游应回 usageMetadata 帧"
+        row = await_row(LIVE_M)
+        assert row, "会话结束应写一条 in_format=live 请求行"
+        assert row["prompt_tokens"] == PROMPT and row["completion_tokens"] == CAND, \
+            f"token 数应取上游 usageMetadata：{row['prompt_tokens']}/{row['completion_tokens']}"
+        assert row["cached_tokens"] == CACHED
+        cin = round((PROMPT - CACHED) / 1000 * 0.01, 6)     # 未缓存输入 400
+        cout = round(CAND / 1000 * 0.02, 6)
+        ccache = round(CACHED / 1000 * 0.005, 6)
+        assert abs(row["cost_input"] - cin) < 1e-9, (row["cost_input"], cin)
+        assert abs(row["cost_output"] - cout) < 1e-9, (row["cost_output"], cout)
+        assert abs(row["cost_cache"] - ccache) < 1e-9, (row["cost_cache"], ccache)
+        assert row["cost_second"] >= 0, "秒费 = 会话时长 × 0.001（非负）"
+        assert abs(row["cost"] - (row["cost_req"] + row["cost_input"] + row["cost_cache"]
+                                  + row["cost_output"] + row["cost_second"])) < 1e-9, \
+            "分项合计须等于总费用"
+        assert row["cost"] >= cin + cout, "总费用至少含 token 部分"
+        bal1 = store.get_api_key(kid)["balance"]
+        assert abs((bal0 - bal1) - row["cost"]) < 1e-6, (bal0, bal1, row["cost"])
+        assert bal1 < bal0, "扣费后余额应下降"
+
+        # 2) 不绑规则的 live 模型 → 免费 0 费用只统计（不扣余额）
+        bal_pre = store.get_api_key(kid)["balance"]
+        assert run_session(LIVE_FREE)
+        row2 = await_row(LIVE_FREE)
+        assert row2, "未绑定规则的会话也写 in_format=live 行（免费只统计）"
+        assert row2["cost"] == 0, "未绑定价格规则 = 免费 0 费用"
+        bal_post = store.get_api_key(kid)["balance"]
+        assert abs(bal_pre - bal_post) < 1e-9, "免费会话不扣余额"
+    finally:
+        _stop_fake()
+        with suppress(Exception):
+            client.post("/api/pricing-rules", headers=hdr, json={"rules": pre_rules})
+            client.delete("/api/providers/glive213", headers=hdr)
+            client.delete(f"/api/keys/{kid}", headers=hdr)
