@@ -7113,3 +7113,96 @@ def test_r213_live_turn_billing(client, hdr, monkeypatch):
             client.post("/api/pricing-rules", headers=hdr, json={"rules": pre_rules})
             client.delete(f"/api/providers/{PROV}", headers=hdr)
             client.delete(f"/api/keys/{kid}", headers=hdr)
+
+
+def test_r213_live_turn_empty_obj(client, hdr, monkeypatch):
+    """v2.2.3 R213 补(3)：真实 Google Live 帧里 turnComplete/generationComplete 常序列化成空对象 {}（Python 假值），
+    必须按 key 是否存在判定轮结束，否则 {} 时不触发按轮。锁定 presence-based 修复。
+    同时验证 serverContent.usageMetadata 的 token 抓取（prompt/response）。"""
+    import asyncio
+    import threading
+    from contextlib import suppress
+    from aiohttp import web
+    from starlette.websockets import WebSocketDisconnect
+    from app.main import store
+    from tests.conftest import _free_port, _wait_port
+
+    client.cookies.clear()
+    LIVE_M = "gemini-2.5-flash-native-audio-215"
+    PROV = "glive215e"
+    pre_rules = client.get("/api/pricing-rules", headers=hdr).json().get("rules") or []
+
+    port = _free_port()
+    app = web.Application()
+
+    async def _ws(request):
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        await ws.send_json({"setupComplete": {}})
+        # 真实形态：turnComplete 是空对象 {}（Python 假值），usageMetadata 在 serverContent 下
+        await ws.send_json({"serverContent": {
+            "turnComplete": {},
+            "usageMetadata": {"promptTokenCount": 80, "responseTokenCount": 20,
+                               "totalTokenCount": 100}}})
+        await ws.close()
+        return ws
+
+    app.router.add_get("/live", _ws)
+    loop = asyncio.new_event_loop()
+    runner = web.AppRunner(app)
+
+    def _run():
+        asyncio.set_event_loop(loop)
+        loop.run_until_complete(runner.setup())
+        site = web.TCPSite(runner, "127.0.0.1", port)
+        loop.run_until_complete(site.start())
+        loop.run_forever()
+
+    th = threading.Thread(target=_run, daemon=True)
+    th.start()
+    assert _wait_port(port, 10.0), "假 Live 上游没起来"
+    monkeypatch.setenv("RELAY_LIVE_WS_URL", f"ws://127.0.0.1:{port}/live")
+
+    def _stop_fake():
+        loop.call_soon_threadsafe(loop.stop)
+        th.join(timeout=5)
+        loop.run_until_complete(runner.cleanup())
+        loop.close()
+
+    client.post("/api/pricing-rules", headers=hdr, json={"rules": pre_rules + [
+        {"rule": "live-215e", "request_fee": 0.0, "input_per_1k": 0.01,
+         "cache_hit_per_1k": 0.0, "output_per_1k": 0.02, "second_fee": 0.0}]})
+    r = client.post("/api/providers", headers=hdr, json={
+        "platform": PROV, "name": "R215e empty-obj", "type": "openai",
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "api_keys": ["sk-215e"], "models": [LIVE_M],
+        "extra": {"model_kind": {LIVE_M: "live"}, "model_pricing_rule": {LIVE_M: "live-215e"}}})
+    assert r.status_code == 200, r.text
+    k = client.post("/api/keys", headers=hdr, json={"label": "r215e", "balance": 10.0})
+    dk, kid = k.json()["key"], k.json()["id"]
+    KQ = "ke" + "y="
+
+    try:
+        url = f"/v1/live?model={LIVE_M}&" + KQ + dk
+        with client.websocket_connect(url) as ws:
+            for _ in range(6):
+                try:
+                    _ = ws.receive_text()
+                except WebSocketDisconnect:
+                    break
+        rows = [x for x in store.recent(40)
+                if x.get("in_format") == "live" and x.get("dkey_id") == kid
+                and x.get("model_alias") == LIVE_M]
+        turn_rows = [x for x in rows if x.get("status") == "ok"]
+        assert len(turn_rows) >= 1, \
+            f"空对象 turnComplete 应触发按轮行，实际 ok 行 {len(turn_rows)}: {[ (x.get('status'), x.get('prompt_tokens')) for x in rows ]}"
+        total_prompt = sum(x.get("prompt_tokens") or 0 for x in turn_rows)
+        total_completion = sum(x.get("completion_tokens") or 0 for x in turn_rows)
+        assert total_prompt == 80, f"prompt 应为 80（serverContent.usageMetadata），实际 {total_prompt}"
+        assert total_completion == 20, f"completion 应为 20（responseTokenCount），实际 {total_completion}"
+    finally:
+        _stop_fake()
+        with suppress(Exception):
+            client.post("/api/pricing-rules", headers=hdr, json={"rules": pre_rules})
+            client.delete(f"/api/providers/{PROV}", headers=hdr)
+            client.delete(f"/api/keys/{kid}", headers=hdr)

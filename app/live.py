@@ -437,11 +437,30 @@ async def _bridge(ws, up_ws, up, kidx: int, user: dict, client_model: str,
                 except (ValueError, TypeError):
                     frame = None
                 if isinstance(frame, dict):
+                    # 帧结构诊断（前 40 帧）：确认真实帧里 usageMetadata / turnComplete 的路径与值，
+                    # 用于核对按轮计费 + token 抓取是否命中（生产只读自证；之后静默）
+                    _fd = state_box.get("_fd", 0) + 1
+                    state_box["_fd"] = _fd
+                    if _fd <= 40:
+                        _scd = frame.get("serverContent")
+                        _scd = _scd if isinstance(_scd, dict) else {}
+                        _um = frame.get("usageMetadata") or _scd.get("usageMetadata")
+                        log.warning(
+                            "live 帧诊断 #%d top=%s usageMetadata=%s turn=%s gen=%s",
+                            _fd, sorted(frame.keys()),
+                            ({k: _um.get(k) for k in ("promptTokenCount", "responseTokenCount",
+                                                       "candidatesTokenCount", "totalTokenCount",
+                                                       "cachedContentTokenCount")}
+                             if isinstance(_um, dict) else "无"),
+                            "turnComplete" in frame or "turnComplete" in _scd,
+                            "generationComplete" in frame or "generationComplete" in _scd)
                     _capture_usage(state_box, frame)
                     sc = frame.get("serverContent")
                     sc = sc if isinstance(sc, dict) else {}
-                    if (frame.get("turnComplete") or frame.get("generationComplete")
-                            or sc.get("turnComplete") or sc.get("generationComplete")):
+                    # 轮结束信号：turnComplete / generationComplete。
+                    # 注意 protobuf 空消息序列化成 {}（Python 假值），必须按 key 是否存在判定，不能靠真值
+                    if ("turnComplete" in frame or "generationComplete" in frame
+                            or "turnComplete" in sc or "generationComplete" in sc):
                         _turn_settle(time.time(), tail=False)
                 await ws.send_text(raw)
             # websockets 把 PING/PONG 内部消化，recv() 只返回 TEXT/BINARY；其它类型不可见
