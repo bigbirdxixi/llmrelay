@@ -2,6 +2,8 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/)，版本号用 SemVer。
 
+## [2.2.4] - 2026-12-18
+
 ## [2.2.3] - 2026-12-13
 
 ### 新增：Live 会话计费（R213，/v1/live 按绑定价格规则扣费 + 进统计）
