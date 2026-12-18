@@ -944,7 +944,37 @@ class Registry:
 
 
 async def fetch_models(up: Upstream, client: httpx.AsyncClient) -> list[str]:
-    """拉取上游模型列表。失败抛 httpx.HTTPError / ValueError。"""
+    """拉取上游模型列表（仅名字）。失败抛 httpx.HTTPError / ValueError。"""
+    names, _ = await fetch_models_meta(up, client)
+    return names
+
+
+# v2.2.4 R215：上游 /models 条目可携带的上下文窗口字段——只认两个无歧义的「窗口」键。
+# max_input_tokens / max_tokens 是输入/输出上限（R183 教训：上限≠窗口），永不抓取，
+# 防止把输出上限误填进「上下文大小」列（会误导客户端 overflow recovery）。
+_CTX_META_KEYS = ("context_length", "max_context_tokens")
+
+
+def _ctx_meta_value(raw) -> int:
+    """窗口值校验：正整数 / 纯数字字符串 -> int；其余（非正 / 非数值 / bool / None）-> 0（不抓）。"""
+    if isinstance(raw, bool):
+        return 0
+    if isinstance(raw, int):
+        return raw if raw > 0 else 0
+    if isinstance(raw, str):
+        s = raw.strip()
+        return int(s) if s.isdigit() else 0
+    return 0
+
+
+async def fetch_models_meta(up: Upstream, client: httpx.AsyncClient) -> tuple[list[str], dict[str, int]]:
+    """拉取上游模型列表 + 上下文窗口元数据（v2.2.4 R215）。失败抛 httpx.HTTPError / ValueError。
+
+    返回 (names, model_context)：
+    - names：裸模型名（与 fetch_models 完全一致，OpenAI 型剥 models/ 前缀）
+    - model_context：条目自带窗口值（context_length / max_context_tokens 为正整数才抓），
+      UI「拉模型」添加时用它预填「上下文大小」列（R214 列仍是权威：操作员可改/可清）
+    """
     key = up.api_keys[0] if up.api_keys else ""
     if up.type == "anthropic":
         headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
@@ -958,6 +988,7 @@ async def fetch_models(up: Upstream, client: httpx.AsyncClient) -> list[str]:
     if not isinstance(items, list):
         raise ValueError("上游 /models 返回格式不认识")
     ids: list[str] = []
+    meta: dict[str, int] = {}
     for it in items:
         mid = it.get("id") if isinstance(it, dict) else str(it)
         if not mid:
@@ -967,4 +998,10 @@ async def fetch_models(up: Upstream, client: httpx.AsyncClient) -> list[str]:
             # 但 chat 端点只收无前缀的名字——下拉列表存无前缀，避免配置里存进 400 的名字。
             mid = mid[len("models/"):]
         ids.append(mid)
-    return sorted(set(ids))
+        if isinstance(it, dict):
+            for k in _CTX_META_KEYS:
+                v = _ctx_meta_value(it.get(k))
+                if v:
+                    meta[mid] = v
+                    break
+    return sorted(set(ids)), meta

@@ -10,6 +10,12 @@
 - 改动面：`app/static/index.html`（mctx 输入 + hctx 表头 + ctxChanged 处理器 + S.editCtx 初始化/applyPreset 预填 + saveProvider 再生 model_context_length + 「模型级设置/高级 JSON」两处标签措辞 + CSS 列宽 1:1）
 - 回归测试 R214（test_r214_context_length_column：index.html 结构锚点 + 列序断言（行与表头均「别名 < 上下文大小 < 价格规则」））；保存期再生逻辑（列值生效 / '*' 保留 / 陈旧丢弃 / 空=不暴露 / 字符串转 int / 零值不写）会话内 node 抽真实提交文本 8 用例全绿；后端 /v1/models 的 context_length 暴露由 R148 覆盖
 
+### 新增：拉模型抓取上游上下文窗口 + 「上下文大小」列预填（R215，R214 的兜底补全）
+- 动机：R214 把 `model_context_length` 提成了列，但值仍全靠手填；用户定案——「拉模型」添加时若上游 `/models` 条目自带窗口值就自动预填进列（列仍权威：可改/可清，多数上游不返回则保持空）
+- 现语义：`available-models` 端点额外返回 `model_context`（模型名 -> 窗口值）；只认两个无歧义「窗口」键 `context_length` / `max_context_tokens`（正整数或数字字符串），`max_input_tokens` / `max_tokens` 是输入/输出**上限**（R183 教训：上限≠窗口）永不抓取，防止把输出上限误填进列误导客户端 overflow recovery；非数值/非正/无字段 → 不抓
+- 改动面：`app/registry.py`（`fetch_models_meta` 返回 (names, model_context)，`fetch_models` 委托之、名字语义不变）+ `app/admin.py`（available-models 带出 `model_context`；refresh-models 写回仍仅名字、绝不把窗口写进 extra）+ `app/static/index.html`（fetchAvailableModels 按平台缓存 `S.availCtx`、addModel 预填不覆盖已填值、delModel 清 editCtx、标签说明）
+- 回归测试 R215（test_r215_fetch_models_context_meta：假上游 `/ctxmeta/v1/models` 7 条目混合形态 → model_context 恰抓 3 条合法值、models 清单语义不变、refresh-models 不写 extra + 前端锚点）；hermetic 全量 194 过
+
 ## [2.2.3] - 2026-12-13
 
 ### 新增：Live 会话计费（R213，/v1/live 按绑定价格规则扣费 + 进统计）

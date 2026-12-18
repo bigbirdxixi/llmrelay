@@ -70,6 +70,21 @@ async def models_x401():
     return JSONResponse(status_code=401, content={
         "error": {"message": "Invalid API key", "type": "authentication_error"}})
 
+# v2.2.4 R215：上游 /models 条目自带上下文窗口字段的形态（relay 抓取 model_context 用）——
+# ctx-meta 正整数 / ctx-str 数字字符串 / ctx-max 兜底键 max_context_tokens 都抓；
+# ctx-plain 无字段 / ctx-bad 非数值 / ctx-zero 非正 / ctx-in 输入输出上限（上限≠窗口，不抓）
+@app.get("/ctxmeta/v1/models")
+async def models_ctxmeta():
+    return {"object": "list", "data": [
+        {"id": "ctx-plain"},
+        {"id": "ctx-meta", "context_length": 512000},
+        {"id": "ctx-str", "context_length": "65536"},
+        {"id": "ctx-max", "max_context_tokens": 131072},
+        {"id": "ctx-bad", "context_length": "unknown"},
+        {"id": "ctx-zero", "context_length": 0},
+        {"id": "ctx-in", "max_input_tokens": 999999, "max_tokens": 4096},
+    ]}
+
 
 @app.post("/x401/v1/chat/completions")
 async def chat_x401():

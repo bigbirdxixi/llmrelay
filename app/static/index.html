@@ -357,6 +357,7 @@ const S = { tab: "overview",
             user: null, tenant: "", authMode: "login", pick: {}, regView: "world",
             providers: [], presets: [], overview: null, models: [],
             modelGroups: {full: [], bare: [], aggs: []},
+            availCtx: {},   // v2.2.4 R215：按平台缓存上游 /models 抓取的 model_context（拉模型添加时预填上下文列）
             modelTenants: [],
             users: [],
             pricingRuleRows: null, pricingRules: [] };     // v2.1.2 R182：未保存的价格规则编辑行（null = 尚未开始编辑，按服务端值渲染）+ 弹窗规则下拉用的规则名清单
@@ -1477,7 +1478,7 @@ async function editProvider(platform){
         <input id="f_manualmodel" placeholder="手动输入模型名" style="width:150px;padding:6px 8px;font-size:12.5px">
         <button class="btn sm" onclick="addManualModel()">＋添加</button>
       </div></div>
-    <div class="field"><label>模型级设置：<br>「类型」选生成类/embedding（图像/视频/音频/embedding）后走 /v1/images /v1/videos /v1/audio /v1/embeddings 透传，聊天端点调它会 400 指路<br>「别名」自动写入 model_map；点 × 删除该模型（其价格规则绑定一并清掉）<br>「上下文大小」填该模型上游可接收的最大 token 窗口（正整数），relay 经 /v1/models 的 context_length 暴露给客户端；留空 = 不暴露（'*' 通配兜底在高级 JSON 维护）<br>「价格规则」在 设置 → 价格规则 维护：选中后成功调用按该规则计费，不选 = 免费只统计消费<br>「思考模式」默认跟随客户端；选「关闭」才会改上游请求（「关闭写法」手选实发字段，默认自动解析，悬停该下拉框可见解析结果）<br>列表第一排为列头（模型名/模型类型/别名/上下文大小/价格规则/思考模式/关闭写法），表头不随列表滚动</label>
+    <div class="field"><label>模型级设置：<br>「类型」选生成类/embedding（图像/视频/音频/embedding）后走 /v1/images /v1/videos /v1/audio /v1/embeddings 透传，聊天端点调它会 400 指路<br>「别名」自动写入 model_map；点 × 删除该模型（其价格规则绑定一并清掉）<br>「上下文大小」填该模型上游可接收的最大 token 窗口（正整数），relay 经 /v1/models 的 context_length 暴露给客户端；留空 = 不暴露（'*' 通配兜底在高级 JSON 维护）；「拉模型」添加时若上游 /models 声明了窗口会自动预填（可改/可清，最终以列为准）<br>「价格规则」在 设置 → 价格规则 维护：选中后成功调用按该规则计费，不选 = 免费只统计消费<br>「思考模式」默认跟随客户端；选「关闭」才会改上游请求（「关闭写法」手选实发字段，默认自动解析，悬停该下拉框可见解析结果）<br>列表第一排为列头（模型名/模型类型/别名/上下文大小/价格规则/思考模式/关闭写法），表头不随列表滚动</label>
       <div id="f_modelrows" class="modelrows"></div>
     </div>
     <div class="field"><div class="lblrow"><label>高级配置 JSON（可选：headers / chat_path / default_max_tokens 等；model_map 由「别名」列、model_kind 由「类型」列、model_context_length 由「上下文大小」列自动生成（仅 '*' 通配兜底在此手写），不必手写）</label><button class="btn sm" onclick="copyExtraJson()" title="复制文本框中的 JSON 到剪贴板">复制</button></div>
@@ -1750,6 +1751,10 @@ async function fetchAvailableModels(force){
   try{
     const r = await api("/api/providers/" + encodeURIComponent(platform) + "/available-models");
     _availList[platform] = r.models || [];
+    // v2.2.4 R215：上游 /models 条目自带的上下文窗口值（R215 后端抓取；多数上游不返回 → 空表），
+    // 按平台缓存——「拉模型」添加时用它预填「上下文大小」列（操作员可改/可清，列仍权威）
+    S.availCtx = S.availCtx || {};
+    S.availCtx[platform] = (r.model_context && typeof r.model_context === "object") ? r.model_context : {};
     S.availFetched = true;
     buildAddOptions();
     toast("拉取到 " + r.count + " 个模型", "ok");
@@ -1764,6 +1769,13 @@ function addModel(name){
   if(!name) return;
   if(S.editModels.indexOf(name) >= 0) return;
   S.editModels.push(name);
+  // v2.2.4 R215：拉模型添加时预填上下文大小列——上游 /models 声明了窗口（availCtx 缓存）且列尚未显式填值才预填，
+  // 不覆盖操作员已填的值；预填只是建议，保存前仍可改/可清（R214 列权威不变）
+  if(!S.editCtx[name]){
+    const _mc = (S.availCtx && S.availCtx[S.editingPlatform]) || {};
+    const _v = _mc[name];
+    if(_v != null && parseInt(_v, 10) > 0) S.editCtx[name] = String(_v);
+  }
   buildAddOptions();
   renderModelReasoning();
 }
@@ -1778,6 +1790,7 @@ function delModel(name){
   S.editModels = S.editModels.filter(m => m !== name);
   delete S.editAlias[name];
   delete S.editRule[name];     // v2.1.2 R182：价格规则绑定（裸模型名 → 规则名）一并删
+  delete S.editCtx[name];      // v2.2.4 R215：上下文大小列值一并删（不留陈旧条目）
   buildAddOptions();
   renderModelReasoning();
 }

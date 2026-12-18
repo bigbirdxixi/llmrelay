@@ -21,7 +21,7 @@ from . import geoip as G
 from . import mailer as M
 from . import pricing as P
 from .gateway import POOL_MAIN, POOL_PROXY, UpstreamError
-from .registry import Registry, Upstream, fetch_models
+from .registry import Registry, Upstream, fetch_models, fetch_models_meta
 
 router = APIRouter(prefix="/api")
 
@@ -687,7 +687,11 @@ async def refresh_models(platform: str, request: Request, _: None = Depends(auth
 
 @router.get("/providers/{platform}/available-models")
 async def available_models(platform: str, request: Request, _: None = Depends(auth)):
-    """拉取上游模型列表但**不写回配置**（编辑平台里模型下拉框用）。"""
+    """拉取上游模型列表但**不写回配置**（编辑平台里模型下拉框用）。
+
+    v2.2.4 R215：额外带出 model_context（上游 /models 条目自带的上下文窗口值，
+    仅 context_length / max_context_tokens 为正整数时抓取）——UI「拉模型」添加时
+    预填「上下文大小」列（R214 列仍权威：操作员可改/可清；多数上游不返回 → 空表）。"""
     reg = _reg_scoped(request)
     gw = request.app.state.gw
     up = reg.find(platform)
@@ -696,10 +700,10 @@ async def available_models(platform: str, request: Request, _: None = Depends(au
     if not up.api_keys:
         raise HTTPException(400, "该平台还没有配置 api key")
     try:
-        models = await fetch_models(up, gw.client_for(up))
+        models, mctx = await fetch_models_meta(up, gw.client_for(up))
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(502, f"拉取模型失败: {exc}") from exc
-    return {"ok": True, "count": len(models), "models": models}
+    return {"ok": True, "count": len(models), "models": models, "model_context": mctx}
 
 
 @router.post("/providers/{platform}/test")

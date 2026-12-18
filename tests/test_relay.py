@@ -7341,3 +7341,52 @@ def test_r214_context_length_column():
     ih_ctx = html.index('class="hcell hctx"')
     ih_rule = html.index('class="hcell hprule"')
     assert ih_alias < ih_ctx < ih_rule, "表头「上下文大小」列须位于「别名」与「价格规则」之间（表头）"
+
+
+# ---------------------------------------------------------------- R215 拉模型抓取上游窗口 + 列预填（v2.2.4）
+def test_r215_fetch_models_context_meta(client, hdr, upstream_port):
+    """v2.2.4 R215：available-models 端点抓取上游 /models 条目自带的上下文窗口（model_context），
+    UI「拉模型」添加时预填「上下文大小」列（R214 列仍权威：可改/可清）。
+
+    - 只认两个无歧义窗口键 context_length / max_context_tokens（正整数或数字字符串）；
+      max_input_tokens / max_tokens 是输入/输出上限（上限≠窗口，R183 教训）永不抓；
+      非数值 / 非正 / 无字段 → 不抓（该模型列保持空）
+    - models 清单语义不变（仅名字）；refresh-models 写回不携带任何窗口元数据（预填只发生在 UI 列）
+    - 前端锚点：fetchAvailableModels 按平台缓存 S.availCtx（读 r.model_context）、
+      addModel 预填（不覆盖已填值）、delModel 清理 editCtx"""
+    from pathlib import Path
+
+    r1 = client.post("/api/providers", headers=hdr, json={
+        "platform": "r215ctx", "name": "R215ctx", "type": "openai",
+        "base_url": f"http://127.0.0.1:{upstream_port}/ctxmeta/v1",
+        "api_keys": ["pk"], "models": []})
+    assert r1.status_code == 200, r1.text
+
+    j = client.get("/api/providers/r215ctx/available-models", headers=hdr).json()
+    assert j["count"] == 7, j
+    assert j["models"] == ["ctx-bad", "ctx-in", "ctx-max", "ctx-meta", "ctx-plain", "ctx-str", "ctx-zero"], j
+    # 只抓合法窗口值：int / 数字字符串 / 兜底键 max_context_tokens；上限类与非数值/非正不抓
+    assert j["model_context"] == {"ctx-meta": 512000, "ctx-str": 65536, "ctx-max": 131072}, j
+
+    # refresh-models（写回）语义不变：仅名字；窗口元数据绝不写进 extra（列才是权威落点）
+    r2 = client.post("/api/providers/r215ctx/refresh-models", headers=hdr)
+    assert r2.status_code == 200, r2.text
+    assert r2.json()["models"] == j["models"], "写回仍为名字清单（不含元数据）"
+    p = [x for x in client.get("/api/providers", headers=hdr).json()["data"]
+         if x["platform"] == "r215ctx"][0]
+    assert p["models"] == j["models"]
+    assert "model_context_length" not in (p.get("extra") or {}), \
+        "拉模型不得把窗口元数据写进 extra（预填只发生在 UI 列，操作员确认后才落盘）"
+
+    # 前端结构锚点（同 R214 体例）
+    root = Path(__file__).resolve().parent.parent
+    html = (root / "app" / "static" / "index.html").read_text(encoding="utf-8")
+    for anchor in (
+        "S.availCtx = S.availCtx || {}",              # fetchAvailableModels：按平台缓存
+        "r.model_context",                              # 读后端新字段
+        "S.availCtx[S.editingPlatform]",                # addModel 预填读缓存
+        "delete S.editCtx[name]",                       # delModel 清理列值
+        "availCtx: {},",                                # S 状态声明
+        "若上游 /models 声明了窗口会自动预填",            # 模型级设置标签说明
+    ):
+        assert anchor in html, f"index.html 缺 R215 锚点 {anchor!r}"
