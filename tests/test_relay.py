@@ -7390,3 +7390,60 @@ def test_r215_fetch_models_context_meta(client, hdr, upstream_port):
         "若上游 /models 声明了窗口会自动预填",            # 模型级设置标签说明
     ):
         assert anchor in html, f"index.html 缺 R215 锚点 {anchor!r}"
+
+
+# ---------------------------------------------------------------- R216 聚合模型上下文窗口透传（v2.2.4）
+def test_r216_aggregate_context_passthrough(client, hdr, upstream_port):
+    """v2.2.4 R216：聚合模型不单独配上下文窗口；/v1/models（列表 + 单查）透传
+    「各条目所路由上游配置的窗口」的最小值。
+
+    - 客户端拿该值 cap 输入；调用聚合时可能路由到任一可解析条目，cap 值不得超过任何
+      条目的实际窗口 → 取全部可解析条目窗口的 min
+    - 任一可解析条目未配置窗口（=0）→ 无法保证安全下界 → 聚合不暴露 context_length
+      键（客户端回落自身探测/缓存，与 R148 前行为一致，无回归）
+    - 解析不到的条目（平台已删/模型已删）由 next_aggregate 跳过、永不路由 → 不参与 min
+    - 单查端点 /v1/models/{聚合名} 也命中聚合分支（此前对聚合名直接 404）"""
+    bh = {"authorization": f"Bearer {conftest._TEST_API_KEY}"}
+    # 两个上游，窗口配得不同
+    for plat, m, ctx in (("r216a", "big", 524288), ("r216b", "small", 32768)):
+        r = client.post("/api/providers", headers=hdr, json={
+            "platform": plat, "name": f"R216 {plat}", "type": "openai",
+            "base_url": f"http://127.0.0.1:{upstream_port}/v1", "api_keys": ["pk"],
+            "models": [m], "extra": {"model_context_length": {m: ctx}}})
+        assert r.status_code == 200, r.text
+    try:
+        # ① 全部条目都配了窗口 → 暴露 min（= 较小那个）
+        ra = client.post("/api/aggregates", headers=hdr,
+                         json={"name": "r216min", "entries": ["r216a/big", "r216b/small"]})
+        assert ra.status_code == 200, ra.text
+        try:
+            data = {x["id"]: x for x in client.get("/v1/models", headers=bh).json()["data"]}
+            assert data["r216min"]["context_length"] == 32768, data["r216min"]
+            assert data["r216min"]["owned_by"] == "aggregation"
+            # 单查端点同样带出（R216 前聚合名单查直接 404）
+            single = client.get("/v1/models/r216min", headers=bh)
+            assert single.status_code == 200, single.text
+            assert single.json().get("context_length") == 32768, single.json()
+        finally:
+            client.delete("/api/aggregates/r216min", headers=hdr)
+
+        # ② 有条目未配窗口 → 无法保证安全下界 → 不暴露（列表 + 单查都不带该键）
+        rp = client.post("/api/providers", headers=hdr, json={
+            "platform": "r216c", "name": "R216 c（无窗口）", "type": "openai",
+            "base_url": f"http://127.0.0.1:{upstream_port}/v1", "api_keys": ["pk"],
+            "models": ["noctx"]})
+        assert rp.status_code == 200, rp.text
+        rb = client.post("/api/aggregates", headers=hdr,
+                         json={"name": "r216mix", "entries": ["r216a/big", "r216c/noctx"]})
+        assert rb.status_code == 200, rb.text
+        try:
+            data = {x["id"]: x for x in client.get("/v1/models", headers=bh).json()["data"]}
+            assert "context_length" not in data["r216mix"], data["r216mix"]
+            single = client.get("/v1/models/r216mix", headers=bh)
+            assert single.status_code == 200 and "context_length" not in single.json(), single.text
+        finally:
+            client.delete("/api/aggregates/r216mix", headers=hdr)
+            client.delete("/api/providers/r216c", headers=hdr)
+    finally:
+        client.delete("/api/providers/r216a", headers=hdr)
+        client.delete("/api/providers/r216b", headers=hdr)

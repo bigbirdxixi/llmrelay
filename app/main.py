@@ -846,9 +846,15 @@ async def list_models(request: Request):
     for ag in reg.aggregate_info():
         if ag["name"] not in seen:
             seen.add(ag["name"])
-            items.append({"id": ag["name"], "platform": "aggregation",
-                         "provider_name": f"聚合模型 · {ag['usable']}/{len(ag['entries'])} 可用",
-                         "model": ag["name"], "type": "openai", "enabled": ag["usable"] > 0})
+            item = {"id": ag["name"], "platform": "aggregation",
+                    "provider_name": f"聚合模型 · {ag['usable']}/{len(ag['entries'])} 可用",
+                    "model": ag["name"], "type": "openai", "enabled": ag["usable"] > 0}
+            # v2.2.4 R216：聚合不单独配上下文窗口——透传各条目所路由上游「配置的窗口」的
+            # 最小值（任一可解析条目未配置则不暴露，保证客户端 cap 后路由到任一条目不溢出）
+            agg_ctx = reg.aggregate_context_length(ag["name"])
+            if agg_ctx:
+                item["context_length"] = agg_ctx
+            items.append(item)
     # v1.2.0 模型绑定：带绑定的 key 只列白名单内的名称（id/model 任一形式命中即保留）
     allowed = user.get("_key_models")
     if allowed:
@@ -876,13 +882,22 @@ async def get_model(model_id: str, request: Request):
     user, reason = authenticate(request)
     if reason:
         return _auth_error("openai", reason, bearer_token(request), str(request.url.path), request)
-    for it in tenants.get(user["id"]).model_index():
+    reg = tenants.get(user["id"])
+    for it in reg.model_index():
         if it["id"] == model_id:
             obj = {"id": it["id"], "object": "model",
                    "created": int(time.time()), "owned_by": it["platform"]}
             if "context_length" in it:
                 obj["context_length"] = it["context_length"]
             return JSONResponse(content=obj)
+    # v2.2.4 R216：聚合模型按裸名单查（列表端点以裸名暴露聚合，单查也应命中）
+    if model_id in reg.aggregates:
+        obj = {"id": model_id, "object": "model",
+               "created": int(time.time()), "owned_by": "aggregation"}
+        ctx = reg.aggregate_context_length(model_id)
+        if ctx:
+            obj["context_length"] = ctx
+        return JSONResponse(content=obj)
     return error_response("openai", 404, f"没有模型 {model_id}", "model_not_found")
 
 

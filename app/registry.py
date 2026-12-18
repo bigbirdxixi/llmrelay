@@ -590,6 +590,25 @@ class Registry:
                        "usable": sum(1 for r in rows if r["ok"])})
         return out
 
+    def aggregate_context_length(self, name: str) -> int:
+        """v2.2.4 R216：聚合模型的上下文窗口 = 其各条目所路由上游「配置的窗口」的最小值。
+
+        聚合本身不配置上下文（同「聚合不设单独价」定案）：客户端拿这个值 cap 输入，
+        而调用时聚合可能路由到任一可解析条目，cap 值不得超过任何一条目的实际窗口 →
+        取全部可解析条目窗口的 min。任一可解析条目未配置窗口（=0）时无法保证安全下界 →
+        返回 0（聚合不暴露 context_length，客户端回落自身探测/缓存，与 R148 前行为一致）。
+        解析不到的条目（平台已删/模型已删）由 next_aggregate 跳过、永不路由 → 不参与。"""
+        wins: list[int] = []
+        for e in self.aggregate_entries(name):
+            r = self.resolve(e)
+            if not r:
+                continue
+            up, up_model = r
+            wins.append(self._context_length(up, up_model))
+        if not wins or 0 in wins:
+            return 0
+        return min(wins)
+
     def set_models(self, platform: str, models: list[str]) -> None:
         rows = self.raw()
         for r in rows:

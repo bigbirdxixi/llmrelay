@@ -21,6 +21,12 @@
 - 现语义：模型名列（`.mrow .mono.mname` / `.mhead .hname`）由固定 `flex:0 0 360px` 改 `flex:1 1 360px`（min-width:0）吸收宽视口富余空间；尾部块（价格规则/思考/关闭写法）去掉 `margin-left:auto`，紧接「上下文大小」列排布（标准 8px 控件间距），中段不再有空洞；表头与行均以名列为唯一弹性列且同宽 → 各列边界保持 1:1 对齐
 - 改动面：`app/static/index.html`（4 处 CSS：`.mname`/`.hname` 改 flex:1、`.mprs`/`.mhead .hcell.hprule` 去 `margin-left:auto` + 注释更新）；列序/列宽语义零改动、回归锚点（test_r214/test_r215）零改动；几何以独立浏览器 `getBoundingClientRect` 实测「上下文↔价格」间距=8px、`.mprs`/`.hprule` margin-left=0（中段空洞消除）；表头与行均以名列为唯一弹性列、子项同宽 → 各列边界保持 1:1 对齐（用户 8800 实页确认）
 
+### 新增：聚合模型上下文窗口透传（R216，/v1/models 带出聚合条目的上游配置窗口）
+- 动机：用户 Hermes 客户端调用**聚合模型**时拿不到该模型的上下文窗口大小（`/v1/models` 的聚合条目不带 `context_length` 字段）；用户定案——「聚合模型不用单独配置上下文窗口大小，客户端调用聚合时根据调用时聚合模型用到的上游平台模型设置的上下文窗口透传」
+- 现语义：聚合本身不配置上下文窗口（同「聚合不设单独价」定案）；`/v1/models`（列表）与 `/v1/models/{聚合名}`（单查）的聚合条目 `context_length` = **其各可解析条目所路由上游「配置的窗口」（`extra.model_context_length`，R214 列语义）的最小值**。取 min 的理由：客户端拿该值 cap 输入，而调用聚合时可能路由到任一可解析条目——cap 值不得超过任何条目的实际窗口；任一可解析条目未配置窗口（=0）→ 无法保证安全下界 → 聚合**不暴露** `context_length` 键（客户端回落自身探测/缓存，与 R148 前行为一致、无回归）。解析不到的条目（平台/模型已删）由 `next_aggregate` 跳过、永不路由 → 不参与 min；聚合单查端点现命中聚合分支（此前对聚合名直接 404）
+- 改动面：`app/registry.py`（新增 `aggregate_context_length(name)`：逐条目 `resolve` → `_context_length(up, up_model)`，取 min，任一未配置即 0）+ `app/main.py`（`list_models` 聚合条目附 `context_length` + `get_model` 补聚合单查分支）
+- 回归测试 R216（test_r216_aggregate_context_passthrough：两上游不同窗口 → 聚合暴露 min + 单查同样带出；有一条目未配置 → 列表/单查均不暴露 + 单查聚合分支命中）；hermetic 全量 188 过 + 7 PG skip
+
 ## [2.2.3] - 2026-12-13
 
 ### 新增：Live 会话计费（R213，/v1/live 按绑定价格规则扣费 + 进统计）
