@@ -17,6 +17,12 @@
 - 改动面：`app/static/live.html`（迁自 tools + 自动推导 + 文案校正）+ `app/main.py`（`GET /demo/live`）+ 删 `tools/live-voice/`
 - 回归测试 R219（`test_r217_live_client` 重指 `app/static/live.html` 锚点含自动推导；`test_r219_live_demo_route`：`GET /demo/live` 200 + text/html + 页内锚点）；hermetic 全量 191 过 + 7 PG skip
 
+### 新增：`/v1/models` 带出 `model_kind` + 「模型」下拉选 live 模型（R220，/demo/live 客户端从该租户接入的 live 模型中下拉选）
+- 动机：`/demo/live` 客户端的「模型」原是手填文本框，用户要**从自己（租户）接入的 live 模型中下拉选**；但 `/v1/models` 只列名字、不告诉客户端哪些是 live 型（客户端无从判断）
+- 现语义：`/v1/models`（列表 + 单查）项带出 `model_kind`（`live`/`image`/`video`/`audio_tts`/`audio_trans`/`embedding`，仅对显式标注的模型，其余不带该键）——任何 OpenAI 兼容客户端据此识别该模型该走哪个端点（live 走 `/v1/live`，与 `_kind_guard` 400 指路同源）。`/demo/live` 的「模型」字段改为**纯下拉 `<select>`**（去掉原手填框）：填 key 后自动拉 `/v1/models` 过滤 `model_kind==='live'`（去重保留 `平台/模型` 全名）填下拉，`openSession` 直接读下拉值（无选中→提示先选）；首选 `?model=` / 上次所选（记 `localStorage livemodel`），API 基址与 WS 同 base_path（去页尾 `/demo/live` 留前缀 + `/v1`）
+- 改动面：`app/registry.py`（`model_index` 附 `model_kind`，别名条目取目标模型的 kind）+ `app/main.py`（`list_models`/`get_model` OpenAI 响应付 `model_kind`）+ `app/static/live.html`（`#modelSel` 下拉 + `refreshLiveModels` 拉取/过滤/驱动 `#model`）
+- 回归测试 R220（`test_r220_live_models_in_list`：建 live-kind + 普通模型 provider → 断言 `/v1/models` 里 live 带 `model_kind=live`、普通不带 + 前端 `modelSel`/`model_kind` 过滤锚点）；hermetic 全量 192 过 + 7 PG skip；PG 重放 199/199 全绿
+
 ## [2.2.4] - 2026-12-18
 
 ### 新增：模型上下文大小列（R214，extra.model_context_length 提入模型列表）

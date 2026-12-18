@@ -873,6 +873,8 @@ async def list_models(request: Request):
         obj = {"id": it["id"], "object": "model", "created": now, "owned_by": it["platform"]}
         if "context_length" in it:
             obj["context_length"] = it["context_length"]
+        if "model_kind" in it:
+            obj["model_kind"] = it["model_kind"]   # v2.2.5 R220：客户端据此识别 live/生成类（live 走 /v1/live）
         data.append(obj)
     return JSONResponse(content={"object": "list", "data": data})
 
@@ -889,6 +891,8 @@ async def get_model(model_id: str, request: Request):
                    "created": int(time.time()), "owned_by": it["platform"]}
             if "context_length" in it:
                 obj["context_length"] = it["context_length"]
+            if "model_kind" in it:
+                obj["model_kind"] = it["model_kind"]   # v2.2.5 R220
             return JSONResponse(content=obj)
     # v2.2.4 R216：聚合模型按裸名单查（列表端点以裸名暴露聚合，单查也应命中）
     if model_id in reg.aggregates:

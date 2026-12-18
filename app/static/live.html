@@ -92,8 +92,10 @@
         <input type="password" id="key" placeholder="控制台 → 设置 → 我的 API Key">
       </div>
       <div class="field" style="max-width: 320px;">
-        <label>模型</label>
-        <input type="text" id="model" value="gemini-2.5-flash-native-audio-latest">
+        <label>模型（你的 live 模型）</label>
+        <select id="modelSel" style="width:100%;background:#0d1016;color:var(--fg);border:1px solid var(--border);border-radius:8px;padding:9px 11px;font-size:13px;font-family:var(--mono);outline:none;">
+          <option value="">— 填 key 后自动拉取 live 模型 —</option>
+        </select>
       </div>
     </div>
     <div class="row" style="align-items:center;">
@@ -148,7 +150,7 @@
   // WS 握手以 ?key= 传（浏览器 WS 设不了鉴权头，/v1/live 按 Bearer 或 ?key= 鉴权）。
   (function prefillLiveCfg() {
     const qp = new URLSearchParams(location.search);
-    if (qp.get("model")) $("model").value = qp.get("model");
+    if (qp.get("model")) localStorage.setItem("livemodel", qp.get("model"));
     const autoBase = (location.protocol === "https:" ? "wss://" : "ws://") +
       location.host + location.pathname.replace(/\/demo\/live$/, "") + "/v1/live";
     $("wsBase").value = localStorage.getItem("livewsbase") || autoBase;
@@ -158,6 +160,39 @@
   localStorage.setItem("livekey", localStorage.getItem("livekey") || "");
   if (localStorage.getItem("livekey")) $("key").value = localStorage.getItem("livekey");
   $("key").addEventListener("change", () => localStorage.setItem("livekey", $("key").value.trim()));
+
+  // v2.2.5 R220：拉取该 key 的 live 模型填「模型」下拉（/v1/models 现带 model_kind=live）
+  // 与 WS 同 base_path：API 基址 = 去页尾 /demo/live 留前缀 + /v1；首选 ?model= / 上次所选(livemodel)
+  const preferredModel = new URLSearchParams(location.search).get("model") || localStorage.getItem("livemodel") || "";
+  async function refreshLiveModels() {
+    const key = $("key").value.trim();
+    const sel = $("modelSel");
+    if (!key) { log("填 key 后自动拉取 live 模型", "info"); return; }
+    const apiBase = location.pathname.replace(/\/demo\/live$/, "") + "/v1";
+    try {
+      const r = await fetch(apiBase + "/models", { headers: { "Authorization": "Bearer " + key } });
+      if (!r.ok) { log("拉模型失败 HTTP " + r.status + "（key 无效/该账号无模型？）", "bad"); return; }
+      const data = (await r.json()).data || [];
+      const live = data.filter((m) => m.model_kind === "live");
+      const seen = new Set(), opts = [];
+      for (const m of live) {                       // 去重（全名 平台/模型 + 裸名都列过，保留全名）
+        const id = m.id || m.model;
+        if (!seen.has(id)) { seen.add(id); opts.push(id); }
+      }
+      sel.innerHTML = '<option value="">— 选择 live 模型（' + opts.length + "）—</option>" +
+        opts.map((o) => '<option value="' + o + '">' + o + "</option>").join("");
+      if (opts.length) {
+        sel.value = (preferredModel && opts.includes(preferredModel)) ? preferredModel : opts[0];
+      }
+      log("已拉取 " + opts.length + " 个 live 模型" + (sel.value ? "（当前：" + sel.value + "）" : ""), "good");
+    } catch (e) { log("拉模型出错：" + e, "bad"); }
+  }
+  $("modelSel").addEventListener("change", () => {   // 记住上次选的 live 模型（下次加载优先选回）
+    const v = $("modelSel").value;
+    if (v) localStorage.setItem("livemodel", v);
+  });
+  if (localStorage.getItem("livekey")) refreshLiveModels();   // 加载即有 key → 拉
+  $("key").addEventListener("change", () => { if ($("key").value.trim()) refreshLiveModels(); });
   // 播放缓冲秒数（0 = 来一帧播一帧，越大越稳但延迟越高）
   let prebufSec = Math.min(5, Math.max(0, parseFloat(localStorage.getItem("liveprebuf")) || 0.5));
   $("prebufSec").value = prebufSec;
@@ -363,9 +398,10 @@
   function openSession() {
     const base = $("wsBase").value.trim();
     const key = $("key").value.trim();
-    const model = $("model").value.trim();
+    const model = $("modelSel").value;   // 下拉即模型来源（v2.2.5：去掉手填框）
     if (!base || !key) { log("请填写中转地址和 API Key", "bad"); return; }
     if (!/^wss?:\/\//.test(base)) { log("中转地址需以 ws:// 或 wss:// 开头", "bad"); return; }
+    if (!model) { log("请先选一个 live 模型（填 key 后下拉会自动拉取；拉不到见上方日志）", "bad"); return; }
 
     const url = base + (base.includes("?") ? "&" : "?") + "model=" + encodeURIComponent(model) + "&key=" + encodeURIComponent(key);
     log("连接 " + base + "?model=" + model + " …", "info");

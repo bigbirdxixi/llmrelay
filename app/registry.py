@@ -817,6 +817,9 @@ class Registry:
                 ctx = self._context_length(up, m)
                 if ctx:
                     item["context_length"] = ctx
+                kind = ((up.extra or {}).get("model_kind") or {}).get(m)
+                if kind:
+                    item["model_kind"] = kind
                 out.append(item)
             for alias, target in (up.model_map or {}).items():
                 if alias in self._names(up):
@@ -827,6 +830,9 @@ class Registry:
                 ctx = self._context_length(up, alias, target)
                 if ctx:
                     item["context_length"] = ctx
+                kind = ((up.extra or {}).get("model_kind") or {}).get(target)
+                if kind:
+                    item["model_kind"] = kind
                 out.append(item)
         return out
 

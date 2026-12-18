@@ -7499,6 +7499,34 @@ def test_r219_live_demo_route(client):
         assert anchor in body, f"GET /demo/live 返回页缺锚点 {anchor!r}"
 
 
+# ---------------------------------------------------------------- R220 /v1/models 带 model_kind + live 模型下拉（v2.2.5）
+def test_r220_live_models_in_list(client, hdr):
+    """v2.2.5 R220：/v1/models 带出 model_kind（live 模型可被客户端识别），供 /demo/live 的
+    「模型」下拉从该租户接入的 live 模型中选取。建含 live-kind 模型 + 普通模型的 provider，
+    断言 live 的带 model_kind=live、普通的不带；前端 live.html 的 modelSel 下拉 + model_kind
+    过滤锚点。"""
+    r = client.post("/api/providers", headers=hdr, json={
+        "platform": "r220", "name": "R220", "type": "openai",
+        "base_url": "http://127.0.0.1:1/v1", "api_keys": ["pk"],
+        "models": ["r220live", "r220text"],
+        "extra": {"model_kind": {"r220live": "live"}}})
+    assert r.status_code == 200, r.text
+    try:
+        data = {x["id"]: x for x in client.get("/v1/models", headers=hdr).json()["data"]}
+        assert data.get("r220/r220live", {}).get("model_kind") == "live", data.get("r220/r220live")
+        assert "model_kind" not in data.get("r220/r220text", {"model_kind": "x"}), \
+            data.get("r220/r220text")
+        # 前端锚点：live.html「模型」下拉（modelSel）驱动 + 按 model_kind=live 过滤 /v1/models
+        from pathlib import Path
+        html = (Path(__file__).resolve().parent.parent / "app" / "static" / "live.html").read_text(encoding="utf-8")
+        for anchor in ('id="modelSel"', 'model_kind === "live"', '"Authorization"',
+                       "v2.2.5 R220", 'model = $("modelSel").value'):
+            assert anchor in html, f"live.html 缺 R220 锚点 {anchor!r}"
+        assert 'id="model"' not in html, "手填 #model 框应已移除（模型仅由 #modelSel 下拉驱动）"
+    finally:
+        client.delete("/api/providers/r220", headers=hdr)
+
+
 # ---------------------------------------------------------------- R218 概览「实时语音」KPI（v2.2.5）
 def test_r218_live_summary_kpi(client, hdr):
     """v2.2.5 R218：/api/overview 带出 live_summary（in_format='live' 成功行的 轮次/总时长/费用），
