@@ -1007,6 +1007,25 @@ class Store:
         with self._lock:
             return int(self._conn.execute(q, args).fetchone()[0])
 
+    def live_summary(self, user_id: int | list | None = None) -> dict:
+        """v2.2.5 R218：Live 实时语音汇总（in_format='live' 成功行）——轮次数 + 总时长(s) + 费用(元)。
+        全量累计（与 totals 同口径），供概览「实时语音」KPI。live 每轮记一行：latency_ms=该轮
+        wall 时长(ms)、cost=该轮 5 维度费用；成功行(status='ok')才计，403 审计行不计。
+        COUNT/SUM/COALESCE 双后端安全（SQLite/PG 同文）。"""
+        where, uargs = self._user_cond(user_id)
+        q = (
+            "SELECT COUNT(*) AS turns, COALESCE(SUM(latency_ms),0) AS ms, "
+            "COALESCE(SUM(cost),0) AS cost "
+            "FROM requests WHERE in_format = 'live' AND status = 'ok'" + where
+        )
+        with self._lock:
+            r = self._conn.execute(q, uargs).fetchone()
+        return {
+            "turns": int(r[0]),
+            "seconds": round(int(r[1] or 0) / 1000.0, 1),
+            "cost": round(float(r[2] or 0), 6),
+        }
+
     def log_facets(self, user_id: int | list | None = None,
                    date_from: str | None = None, date_to: str | None = None,
                    **filters) -> dict:

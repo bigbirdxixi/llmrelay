@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<!--
+  llmrelay Live 语音参考客户端（v2.2.5 R217）
+  官方交付的 /v1/live 参考客户端：麦克风 16kHz PCM → llmrelay /v1/live → 上游 Live 模型
+  （key 池/代理出口/按轮计费全走 relay）→ 24kHz PCM 回播 + 双向转写。
+  零依赖：纯浏览器（getUserMedia + WebAudio + WebSocket），无 npm/无框架。
+  起法见同目录 README.md。音频链路沿用早期验证过的 llm-live-demo，逐字节保留。
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>llmrelay · Live 语音参考客户端</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #181c24; --border: #2a3040;
+    --fg: #e6e9f0; --muted: #8b93a7; --accent: #4f8cff;
+    --ok: #3ddc84; --warn: #ffb454; --err: #ff5c7a;
+    --mono: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    display: flex; justify-content: center; padding: 24px 12px;
+  }
+  .card { width: 100%; max-width: 720px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: var(--muted); font-size: 13px; margin-bottom: 18px; }
+  .panel {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 16px; margin-bottom: 14px;
+  }
+  .row { display: flex; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+  .row:last-child { margin-bottom: 0; }
+  label { font-size: 12px; color: var(--muted); display: block; margin-bottom: 4px; }
+  input[type=text], input[type=password] {
+    flex: 1; min-width: 180px; background: #0d1016; color: var(--fg);
+    border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px;
+    font-size: 13px; font-family: var(--mono); outline: none;
+  }
+  input:focus { border-color: var(--accent); }
+  .field { flex: 1; min-width: 160px; }
+  button {
+    background: var(--accent); color: #fff; border: 0; border-radius: 8px;
+    padding: 10px 18px; font-size: 14px; cursor: pointer; font-weight: 600;
+  }
+  button:hover { filter: brightness(1.1); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.stop { background: #3a4256; }
+  .statusline { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .chip {
+    font-size: 12px; font-family: var(--mono); padding: 4px 10px;
+    border-radius: 999px; border: 1px solid var(--border); color: var(--muted);
+  }
+  .chip.on { color: var(--ok); border-color: var(--ok); }
+  .chip.err { color: var(--err); border-color: var(--err); }
+  .chip.busy { color: var(--warn); border-color: var(--warn); animation: pulse 1.2s infinite; }
+  @keyframes pulse { 50% { opacity: .5; } }
+  .log {
+    background: #0d1016; border: 1px solid var(--border); border-radius: 8px;
+    font-family: var(--mono); font-size: 12px; color: var(--muted);
+    padding: 10px; height: 148px; overflow-y: auto; white-space: pre-wrap; word-break: break-all;
+  }
+  .log .good { color: var(--ok); }
+  .log .bad { color: var(--err); }
+  .log .info { color: var(--fg); }
+  .textline { display: flex; gap: 8px; margin-top: 12px; }
+  .textline input { flex: 1; }
+  .hint { font-size: 12px; color: var(--muted); margin-top: 10px; line-height: 1.6; }
+  .hint b { color: var(--fg); }
+  .check { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+  .meter { width: 100%; height: 6px; background: #0d1016; border-radius: 4px; overflow: hidden; margin-top: 8px; }
+  .meter > div { height: 100%; width: 0%; background: var(--accent); transition: width 80ms; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>🎙️ llmrelay · Live 语音（/v1/live 参考客户端）</h1>
+  <div class="sub">麦克风 → 中转 <code>/v1/live</code> → Google <b>gemini-2.5-flash-native-audio</b> → 声音直接回播。建议戴耳机，避免回声。</div>
+
+  <div class="panel">
+    <div class="row">
+      <div class="field">
+        <label>中转 WebSocket 地址</label>
+        <input type="text" id="wsBase" value="ws://127.0.0.1:8800/v1/live">
+      </div>
+    </div>
+    <div class="row">
+      <div class="field">
+        <label>下游 API Key（sk-relay-...）</label>
+        <input type="password" id="key" placeholder="控制台 → 设置 → 我的 API Key">
+      </div>
+      <div class="field" style="max-width: 320px;">
+        <label>模型</label>
+        <input type="text" id="model" value="gemini-2.5-flash-native-audio-latest">
+      </div>
+    </div>
+    <div class="row" style="align-items:center;">
+      <button id="btnStart">开始对话</button>
+      <button id="btnStop" class="stop" disabled>结束会话</button>
+      <label class="check" style="margin:0 0 0 8px;">
+        <input type="checkbox" id="autoMute" checked> 模型说话时自动关麦
+      </label>
+      <label style="margin:0 0 0 16px;display:flex;align-items:center;gap:6px;">
+        播放缓冲
+        <input type="number" id="prebufSec" min="0" max="5" step="0.1" style="width:64px;padding:6px 8px;background:#0d1016;color:var(--fg);border:1px solid var(--border);border-radius:8px;font-size:13px;font-family:var(--mono);" value="0.5"> 秒
+      </label>
+      <label class="check" style="margin:0 0 0 16px;">
+        <input type="checkbox" id="wholeTurnBuf" checked> 整句缓冲后连播
+      </label>
+    </div>
+    <div class="row statusline">
+      <span class="chip" id="chipWs">未连接</span>
+      <span class="chip" id="chipMic">麦克风未开</span>
+      <span class="chip" id="chipSpeak">-</span>
+      <span style="flex:1"></span>
+      <span style="font-size:12px;color:var(--muted)" id="elapsed"></span>
+      <span class="chip" id="chipStats" style="font-family:var(--mono)">帧 0 · 0 KB</span>
+    </div>
+    <div class="meter"><div id="micMeter"></div></div>
+    <div class="textline">
+      <input type="text" id="textInput" placeholder="不想说话？输入文字直接对话（回车发送）">
+      <button id="btnSend" style="padding:9px 14px;font-size:13px">发送</button>
+    </div>
+  </div>
+
+  <div class="panel">
+    <label>事件日志</label>
+    <div class="log" id="log"></div>
+    <div class="hint">
+      <b>流程</b>：点「开始对话」→ 浏览器请求麦克风 → 连接 <code>setup</code> → Google 回 <code>setupComplete</code> → 说话即可，它实时回音。<br>
+      <b>排错</b>：连不上 8800？先确认 8800 在跑；4401 = key 无效/该账号没有 Google 平台注册表；
+      上游超时（<code>relay_connect_failed</code>）= 平台代理出口不通（检查 socks5h 代理）。
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const logEl = $("log");
+  const chips = { ws: $("chipWs"), mic: $("chipMic"), speak: $("chipSpeak") };
+
+  localStorage.setItem("livekey", localStorage.getItem("livekey") || "");
+  if (localStorage.getItem("livekey")) $("key").value = localStorage.getItem("livekey");
+  $("key").addEventListener("change", () => localStorage.setItem("livekey", $("key").value.trim()));
+  // 播放缓冲秒数（0 = 来一帧播一帧，越大越稳但延迟越高）
+  let prebufSec = Math.min(5, Math.max(0, parseFloat(localStorage.getItem("liveprebuf")) || 0.5));
+  $("prebufSec").value = prebufSec;
+  $("prebufSec").addEventListener("change", () => {
+    prebufSec = Math.min(5, Math.max(0, parseFloat($("prebufSec").value) || 0));
+    localStorage.setItem("liveprebuf", String(prebufSec));
+    log("播放缓冲设为 " + prebufSec + " 秒（即时生效，影响下一轮回复）", "info");
+  });
+  // 整句缓冲模式：攒完整个回复再一次性连播（上游来料 ~0.36×实时，流式播必卡，此模式最稳）
+  let wholeTurnBuf = localStorage.getItem("livesmooth") !== "0";
+  $("wholeTurnBuf").checked = wholeTurnBuf;
+  $("wholeTurnBuf").addEventListener("change", () => {
+    wholeTurnBuf = $("wholeTurnBuf").checked;
+    localStorage.setItem("livesmooth", wholeTurnBuf ? "1" : "0");
+    log(wholeTurnBuf ? "已切「整句缓冲后连播」：下一轮回复攒完整句才播（稳，延迟高）"
+                     : "已切「流式预缓冲」：攒 N 秒即播（快，但来料慢时会卡）", "info");
+  });
+  let turnBufs = []; // 整句模式：当前回复攒下的音频 buffer
+
+  function log(msg, cls) {
+    const line = document.createElement("div");
+    if (cls) line.className = cls;
+    const t = new Date().toLocaleTimeString("zh-CN", { hour12: false });
+    line.textContent = `[${t}] ${msg}`;
+    logEl.appendChild(line);
+    while (logEl.childElementCount > 200) logEl.removeChild(logEl.firstElementChild);
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+  function chip(el, text, cls) { el.textContent = text; el.className = "chip" + (cls ? " " + cls : ""); }
+
+  let ws = null, ac = null, micStream = null, proc = null;
+  let playCtx = null;
+  let resampleBuf = [];
+  let modelSpeaking = false, playQueueLen = 0;
+  let startTs = 0, timer = null;
+  // 计数器
+  let sentFrames = 0, sentBytes = 0;
+
+  // ---------- 基座工具 ----------
+  function b64encode(int16) {
+    let s = "";
+    const u = new Uint8Array(int16.buffer);
+    for (let i = 0; i < u.length; i += 8192)
+      s += String.fromCharCode.apply(null, u.subarray(i, i + 8192));
+    return btoa(s);
+  }
+  function decodeMsg(data) {
+    if (data instanceof ArrayBuffer) return new TextDecoder().decode(data);
+    return String(data);
+  }
+
+  // ---------- 播放（首响应预缓冲 + 续帧严格首尾相接） ----------
+  let pendingBufs = [];   // 尚未排程的 buffer
+  let schedStart = 0;     // 下一段排程起点（0 = 空闲/需重新预缓冲）
+  let inActiveResponse = false; // 当前是否处于一轮回复的播放中
+  function playPcm(b64, rate) {
+    const bin = atob(b64);
+    const u8 = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    const i16 = new Int16Array(u8.buffer, u8.byteOffset, Math.floor(u8.byteLength / 2));
+    if (i16.length < 8) return;
+    if (!playCtx) {
+      log("音频上下文缺失（应在点「开始对话」时创建）——请重新点开始对话", "bad");
+      return;
+    }
+    if (playCtx.state === "suspended") {
+      playCtx.resume().then(() => {
+        if (playCtx.state === "suspended") log("AudioContext 仍被浏览器自动播放策略锁定：点一下本页面任意位置再试", "bad");
+      }).catch(() => {});
+    }
+    const buf = playCtx.createBuffer(1, i16.length, rate);
+    const f32 = new Float32Array(i16.length);
+    for (let i = 0; i < i16.length; i++) f32[i] = i16[i] / 32768;
+    buf.copyToChannel(f32, 0);
+    // 整句缓冲模式：攒下来等本轮结束一次性连播
+    if (wholeTurnBuf) {
+      turnBufs.push(buf);
+      refreshSpeakChip(); // 显示「生成中」
+      return;
+    }
+    pendingBufs.push(buf);
+    // 空闲状态：攒够 prebufSec 预缓冲才开播
+    if (schedStart === 0) {
+      let dur = 0;
+      for (const b of pendingBufs) dur += b.duration;
+      if (prebufSec > 0 && dur < prebufSec) return;
+      schedStart = playCtx.currentTime + 0.05;
+      inActiveResponse = true; // 预缓冲完成 → 进入活跃回复期
+    }
+    for (const b of pendingBufs) scheduleBuf(b);
+    pendingBufs = [];
+  }
+  function scheduleBuf(b) {
+    // 活跃期内：续帧永远紧接上一帧末尾，绝不跳到 now
+    // 只有非活跃期（新回复预缓冲完成）才允许对齐 now
+    if (!inActiveResponse && schedStart < playCtx.currentTime) schedStart = playCtx.currentTime;
+    const src = playCtx.createBufferSource();
+    src.buffer = b;
+    src.connect(playCtx.destination);
+    playQueueLen++;
+    if (!modelSpeaking) { modelSpeaking = true; refreshSpeakChip(); }
+    src.start(schedStart);
+    schedStart += b.duration;
+    src.onended = () => {
+      playQueueLen = Math.max(0, playQueueLen - 1);
+      if (playQueueLen === 0) {
+        schedStart = 0; // 全部播完 → 下一轮重新预缓冲
+        inActiveResponse = false;
+        modelSpeaking = false; refreshSpeakChip();
+      }
+    };
+  }
+  function flushTurnAudio() {
+    if (turnBufs.length === 0) return;
+    if (!playCtx) return;
+    if (playCtx.state === "suspended") playCtx.resume().catch(() => {});
+    modelSpeaking = true; refreshSpeakChip();
+    // 顺序排程：紧接当前时间 + 50ms
+    let startAt = playCtx.currentTime + 0.05;
+    for (let i = 0; i < turnBufs.length; i++) {
+      const b = turnBufs[i];
+      const src = playCtx.createBufferSource();
+      src.buffer = b;
+      src.connect(playCtx.destination);
+      src.start(startAt);
+      if (i === turnBufs.length - 1) {
+        src.onended = () => {
+          modelSpeaking = false; refreshSpeakChip();
+        };
+      }
+      startAt += b.duration;
+    }
+    turnBufs = [];
+  }
+  function refreshSpeakChip() {
+    if (wholeTurnBuf && turnBufs.length > 0) { chip(chips.speak, "🧠 生成中", "busy"); return; }
+    if (modelSpeaking) chip(chips.speak, "🔊 模型说话中", "busy");
+    else chip(chips.speak, "空闲");
+  }
+
+  // ---------- 麦克风（→ 16kHz PCM base64 chunks） ----------
+  const TARGET_RATE = 16000;
+  function startMic() {
+    return navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true }
+    }).then((stream) => {
+      micStream = stream;
+      ac = ac || new AudioContext();
+      if (ac.state === "suspended") ac.resume();
+      const src = ac.createMediaStreamSource(stream);
+      proc = ac.createScriptProcessor(2048, 1, 1);
+      src.connect(proc);
+      const sink = ac.createGain(); sink.gain.value = 0; // 无声落地：Chrome 音频图必须有到 destination 的路径，ScriptProcessor 才会被调度
+      proc.connect(sink);
+      sink.connect(ac.destination);
+      proc.onaudioprocess = (e) => {
+        if (!ws || ws.readyState !== WebSocket.OPEN) return;
+        if (modelSpeaking && $("autoMute").checked) return;
+        const input = e.inputBuffer.getChannelData(0);
+        // 电平表
+        let peak = 0;
+        for (let i = 0; i < input.length; i += 16) peak = Math.max(peak, Math.abs(input[i]));
+        $("micMeter").style.width = Math.min(100, peak * 300) + "%";
+        if (modelSpeaking && $("autoMute").checked) return;
+        // 线性重采样 → 16kHz
+        const ratio = TARGET_RATE / ac.sampleRate;
+        const outLen = Math.floor(input.length * ratio);
+        for (let i = 0; i < outLen; i++) {
+          const pos = i / ratio;
+          const i0 = Math.floor(pos), i1 = Math.min(i0 + 1, input.length - 1);
+          const f = pos - i0;
+          resampleBuf.push(input[i0] * (1 - f) + input[i1] * f);
+        }
+        // 攒满 100ms(1600 样本) 就发一帧
+        while (resampleBuf.length >= 1600) {
+          const chunk = resampleBuf.splice(0, 1600);
+          const i16 = new Int16Array(1600);
+          for (let i = 0; i < 1600; i++)
+            i16[i] = Math.max(-32768, Math.min(32767, Math.round(chunk[i] * 32767)));
+          ws.send(JSON.stringify({ realtimeInput: {
+            audio: { mimeType: "audio/pcm;rate=16000", data: b64encode(i16) }
+          } }));
+          sentFrames++;
+          sentBytes += i16.byteLength;
+          if (sentFrames % 10 === 0) { // 每 10 帧更新一次 UI，约 1 秒
+            $("chipStats").textContent = "帧 " + sentFrames + " · " + Math.round(sentBytes/1024) + " KB";
+          }
+        }
+      };
+      chip(chips.mic, "🎙 麦克风开", "on");
+      log("麦克风已开（" + ac.sampleRate + "Hz → 16kHz 重采样，100ms/帧）", "good");
+      return true;
+    });
+  }
+  function stopMic() {
+    if (proc) { proc.onaudioprocess = null; proc.disconnect(); proc = null; }
+    if (micStream) { micStream.getTracks().forEach(t => t.stop()); micStream = null; }
+    $("micMeter").style.width = "0%";
+    chip(chips.mic, "麦克风未开");
+  }
+
+  // ---------- 会话 ----------
+  function openSession() {
+    const base = $("wsBase").value.trim();
+    const key = $("key").value.trim();
+    const model = $("model").value.trim();
+    if (!base || !key) { log("请填写中转地址和 API Key", "bad"); return; }
+    if (!/^wss?:\/\//.test(base)) { log("中转地址需以 ws:// 或 wss:// 开头", "bad"); return; }
+
+    const url = base + (base.includes("?") ? "&" : "?") + "model=" + encodeURIComponent(model) + "&key=" + encodeURIComponent(key);
+    log("连接 " + base + "?model=" + model + " …", "info");
+    chip(chips.ws, "连接中…", "busy");
+
+    ws = new WebSocket(url);
+    ws.binaryType = "arraybuffer";   // 关键：中继回的是二进制 JSON 帧
+    startTs = Date.now();
+    timer = setInterval(() => {
+      const s = Math.floor((Date.now() - startTs) / 1000);
+      $("elapsed").textContent = s < 60 ? s + "s" : Math.floor(s / 60) + "m" + (s % 60) + "s";
+    }, 1000);
+
+    ws.onopen = () => {
+      chip(chips.ws, "已连接（等上游）", "busy");
+      ws.send(JSON.stringify({ setup: {
+        model: "models/" + model,
+        generationConfig: { responseModalities: ["AUDIO"] },
+        inputAudioTranscription: {},
+        outputAudioTranscription: {}
+      } }));
+      log("已发送 setup（models/" + model + " + 双向转写）", "info");
+      // 不等 setupComplete，立刻试开麦（麦克风与上游连接并行）
+      sentFrames = 0; sentBytes = 0;
+      startMic().catch((err) => {
+        const name = (err && err.name) || "";
+        const msg = (err && err.message) || String(err);
+        log("麦克风不可用（" + msg + "）", "bad");
+        if (/^NotAllowed|^Permission/i.test(name) || /denied/i.test(msg)) {
+          log("→ 当前环境（应用内预览窗）不允许麦克风。请用系统浏览器（localhost/https）打开本页面再点开始对话。", "bad");
+        }
+      });
+    };
+    ws.onmessage = async (e) => {
+      let data = e.data;
+      // 某些浏览器即便 binaryType=arraybuffer 仍可能返回 Blob，兜底
+      if (typeof Blob !== "undefined" && data instanceof Blob) {
+        data = await data.text();
+      }
+      const raw = data instanceof ArrayBuffer ? "BINARY" : "TEXT";
+      const text = data instanceof ArrayBuffer ? new TextDecoder().decode(data) : String(data);
+      let msg;
+      try {
+        msg = JSON.parse(text);
+      } catch (err) {
+        log("收到无法解析的帧[" + raw + "]: " + text.slice(0, 120), "bad");
+        return;
+      }
+      const keys = Object.keys(msg).join(",");
+      log("帧[" + raw + "]: " + keys + "  " + text.replace(/\s+/g, " ").slice(0, 140), "info");
+      if (msg.setupComplete) {
+        chip(chips.ws, "已连 Google ✓", "on");
+        log("setupComplete —— 上游会话建立，开始说话吧", "good");
+        return;
+      }
+      if (msg.serverContent) {
+        const sc = msg.serverContent;
+        // 转写回显
+        if (sc.inputTranscription && sc.inputTranscription.text) {
+          log("👂 听到: " + sc.inputTranscription.text, "good");
+        }
+        if (sc.outputTranscription && sc.outputTranscription.text) {
+          log("🤖 说: " + sc.outputTranscription.text, "good");
+        }
+        if (sc.modelTurn && sc.modelTurn.parts) {
+          for (const p of sc.modelTurn.parts) {
+            if (p.inlineData) {
+              const m = /^audio\/pcm;rate=(\d+)/.exec(p.inlineData.mimeType || "");
+              const rate = m ? +m[1] : 24000;
+              playPcm(p.inlineData.data, rate);
+            }
+            if (p.text) log("模型(思考/文本): " + p.text.slice(0, 120), "info");
+          }
+        }
+        if (sc.generationComplete) {
+          log("本轮生成完毕（generationComplete）", "good");
+          if (wholeTurnBuf && turnBufs.length > 0) flushTurnAudio();
+        }
+        if (sc.turnComplete) {
+          log("轮次结束（turnComplete）", "good");
+          if (wholeTurnBuf && turnBufs.length > 0) flushTurnAudio();
+        }
+        return;
+      }
+      if (msg.usageMetadata) return; // 计量信息，忽略
+      if (msg.error) log("上游错误: " + JSON.stringify(msg.error).slice(0, 200), "bad");
+    };
+    ws.onclose = (ev) => {
+      chip(chips.ws, "已断开 " + ev.code + (ev.reason ? "（" + String(ev.reason).slice(0, 60) + "）" : ""), "err");
+      stopMic(); refreshSpeakChip();
+      if (ev.code === 4401) log("关闭 4401：key 无效，或该账号没有 Google Live 平台注册表", "bad");
+      else if (ev.code === 1011) log("关闭 1011：上游连接失败（" + (ev.reason || "检查平台代理出口") + "）", "bad");
+      else log("会话结束（" + ev.code + " " + (ev.reason || "") + "）", "info");
+      resetBtns();
+    };
+    ws.onerror = () => log("WebSocket 报错", "bad");
+  }
+
+  function closeSession() {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      // 先通知音频流结束（自动 VAD 需要 audioStreamEnd）
+      try { ws.send(JSON.stringify({ realtimeInput: { audioStreamEnd: true } })); } catch (e) {}
+      try { ws.send(JSON.stringify({ clientContent: { turnComplete: true } })); } catch (e) {}
+      setTimeout(() => { try { ws.close(1000, "client stop"); } catch (e) {} }, 300);
+    }
+    stopMic();
+    // 重置播放排程
+    pendingBufs = [];
+    schedStart = 0;
+    playQueueLen = 0;
+    turnBufs = [];
+  }
+
+  function resetBtns() {
+    $("btnStart").disabled = false;
+    $("btnStop").disabled = true;
+  }
+
+  // ---------- 事件 ----------
+  $("btnStart").onclick = () => {
+    // 用户手势上下文：立即创建并解锁播放 AudioContext（避免自动播放策略卡 suspended）
+    if (!playCtx) { try { playCtx = new AudioContext({ sampleRate: 48000 }); } catch (e) {} }
+    if (playCtx && playCtx.state === "suspended") playCtx.resume().catch(() => {});
+    $("btnStart").disabled = true; $("btnStop").disabled = false;
+    openSession();
+  };
+  $("btnStop").onclick = () => { closeSession(); };
+  function sendText() {
+    const t = $("textInput").value.trim();
+    if (!t) return;
+    if (!ws || ws.readyState !== WebSocket.OPEN) { log("先点「开始对话」建立会话", "bad"); return; }
+    ws.send(JSON.stringify({ clientContent: {
+      turns: [{ role: "user", parts: [{ text: t }] }],
+      turnComplete: true
+    } }));
+    $("textInput").value = "";
+    log("已发文本轮次：" + t, "info");
+  }
+  $("btnSend").onclick = sendText;
+  $("textInput").addEventListener("keydown", (e) => { if (e.key === "Enter") sendText(); });
+
+  log("就绪。填好 Key → 点「开始对话」→ 允许麦克风 → 直接说话。", "info");
+})();
+</script>
+</body>
+</html>

@@ -1309,6 +1309,8 @@ async function renderOverview(){
         <div class="s">今日错误 ${nf(hd.errors)}</div></div>
       <div class="kpi"><div class="k">上游平台</div><div class="v">${nf(ov.enabled_providers)}<span class="dim" style="font-size:14px"> / ${nf(ov.providers)}</span></div>
         <div class="s">可用模型 ${nf(ov.models)} 个</div></div>
+      <div class="kpi"><div class="k">实时语音</div><div class="v">${nf((ov.live||{}).turns||0)}</div>
+        <div class="s">live 轮次 · 时长 ${Math.round((ov.live||{}).seconds||0)}s · ${fmtMoney((ov.live||{}).cost||0)}</div></div>
     </div>
     <!-- v2.1.0 R172 / v2.1.1 R177：当天费用分项等式（5 分项在左，+ / = 显式关系；日历日今日 00:00 起） -->
     <div class="costeq" style="margin:0 0 16px">

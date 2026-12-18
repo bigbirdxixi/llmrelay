@@ -259,6 +259,7 @@ async def overview(request: Request, _: None = Depends(auth)):
         return {
             "version": config.VERSION,
             "totals": store.totals(_data_user(request)),
+            "live": store.live_summary(_data_user(request)),
             "providers": prov,
             "enabled_providers": enab,
             "models": len(ids),
@@ -270,6 +271,7 @@ async def overview(request: Request, _: None = Depends(auth)):
     return {
         "version": config.VERSION,
         "totals": store.totals(_data_user(request)),
+        "live": store.live_summary(_data_user(request)),
         "providers": len(reg.upstreams),
         "enabled_providers": len(reg.enabled()),
         "models": len(reg.all_model_ids()),

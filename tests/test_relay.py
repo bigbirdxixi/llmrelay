@@ -7462,3 +7462,66 @@ def test_r216_aggregate_context_passthrough(client, hdr, upstream_port):
     finally:
         client.delete("/api/providers/r216a", headers=hdr)
         client.delete("/api/providers/r216b", headers=hdr)
+
+
+# ---------------------------------------------------------------- R217 Live 语音参考客户端（v2.2.5）
+def test_r217_live_client():
+    """v2.2.5 R217：把 /v1/live 参考客户端收编进仓库 tools/live-voice/（官方可交付客户端，
+    替掉仓库外的 throwaway llm-live-demo）+ README 30 秒起法。零 app/ 改动（/v1/live 传输与
+    计费由 R212/R213 覆盖）；本测做纯前端结构锚点，防后续重构悄悄删关键链路（WS 目标、
+    setup.model、麦克风上行、回播下行）或漏交付 README。"""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    page = root / "tools" / "live-voice" / "index.html"
+    readme = root / "tools" / "live-voice" / "README.md"
+    assert page.is_file(), "tools/live-voice/index.html 未交付"
+    assert readme.is_file(), "tools/live-voice/README.md 未交付"
+
+    html = page.read_text(encoding="utf-8")
+    for anchor in (
+        "v2.2.5 R217",                                          # 交付来源标注
+        "ws://127.0.0.1:8800/v1/live",                          # 默认 WS 目标（/v1/live）
+        "model: \"models/\" + model",                           # setup.model 前缀（relay R213 兜底改写）
+        "audio: { mimeType: \"audio/pcm;rate=16000\"",         # 麦克风 16kHz PCM 上行
+        "p.inlineData",                                          # 模型下行音频回播
+        "playPcm(",                                              # 播放入口
+        "realtimeInput",                                         # 上行容器
+    ):
+        assert anchor in html, f"tools/live-voice/index.html 缺 R217 锚点 {anchor!r}"
+
+    # README 须含「30 秒跑起来」与关键排错锚点
+    rmd = readme.read_text(encoding="utf-8")
+    for anchor in ("30 秒跑起来", "/v1/live", "sk-relay", "relay_connect_failed"):
+        assert anchor in rmd, f"tools/live-voice/README.md 缺 {anchor!r}"
+
+
+# ---------------------------------------------------------------- R218 概览「实时语音」KPI（v2.2.5）
+def test_r218_live_summary_kpi(client, hdr):
+    """v2.2.5 R218：/api/overview 带出 live_summary（in_format='live' 成功行的 轮次/总时长/费用），
+    供概览「实时语音」KPI tile。全量累计、只计 status='ok'（403 审计行/非 live 行都不计）；
+    COUNT/SUM/COALESCE 双后端安全。后端断言 + 前端 KPI tile 锚点。"""
+    store = client.app.state.store
+    uid = next(u for u in store.list_users() if u.get("role") == "admin")["id"]
+    # session 级共享 store：前序 R213 live 测试可能已写过 in_format=live 行 → 用「差值」断言，
+    # 只对我新插的 4 行负责（2 条 live 成功 + 1 条 live 403 审计 + 1 条 openai 非 live）。
+    before = client.get("/api/overview", headers=hdr).json()["live"]
+    store.record(in_format="live", status="ok", user_id=uid, platform="g", model="m",
+                 latency_ms=1500, cost=1.0)
+    store.record(in_format="live", status="ok", user_id=uid, platform="g", model="m",
+                 latency_ms=2500, cost=2.0)
+    store.record(in_format="live", status="error", user_id=uid, platform="", model="m",
+                 http_status=403, latency_ms=0, cost=0)      # 403 审计行：不入 KPI
+    store.record(in_format="openai", status="ok", user_id=uid, platform="g", model="m",
+                 latency_ms=9000, cost=9.0)                  # 非 live：不入 KPI
+    after = client.get("/api/overview", headers=hdr).json()["live"]
+    assert after["turns"] - before["turns"] == 2, (before, after)      # 只 +2 条 live 成功
+    assert after["seconds"] - before["seconds"] == 4.0, (before, after)  # +4.0s（1500+2500）
+    assert abs((after["cost"] - before["cost"]) - 3.0) < 1e-6, (before, after)  # +¥3.0
+
+    # 前端锚点：概览 KPI 网格有「实时语音」tile（读 ov.live，缺省兜底）
+    from pathlib import Path
+    html = (Path(__file__).resolve().parent.parent / "app" / "static" / "index.html")
+    html = html.read_text(encoding="utf-8")
+    assert "<div class=\"k\">实时语音</div>" in html, "index.html 缺「实时语音」KPI tile"
+    assert "(ov.live||{}).turns" in html, "KPI tile 未读 ov.live.turns（缺兜底）"

@@ -4,6 +4,13 @@
 
 ## [2.2.5] - 2026-12-18
 
+### 新增：Live 语音参考客户端 + 概览「实时语音」KPI（R217/R218，把 /v1/live 做成可交付、可计量的一等公民）
+- 动机：R212/R213 把 `/v1/live`（key 池/代理出口/按轮计费）做成了，但客户端只有仓库外的 throwaway `llm-live-demo`，下游拿它自己拼；且概览页看不到「实时语音」这一维的用量/费用（live 行只混在通用请求/费用里）。用户定案「主线①」：把 live 模型作为可靠、代理解耦、可计量的实时语音能力交付出去
+- R217 现语义：`tools/live-voice/index.html`（收编验证过的 llm-live-demo，音频链路逐字节保留）+ `README.md` 30 秒起法 + 排错表。零 app 改动（`/v1/live` 传输与计费由 R212/R213 覆盖）
+- R218 现语义：`/api/overview` 带出 `live`（`in_format='live' AND status='ok'` 的全量累计：轮次数 + 总时长(s，=Σ各轮 latency_ms/1000) + 费用），概览 KPI 网格加「实时语音」tile（读 `ov.live`，缺省兜底）；403 审计行/非 live 行都不入 KPI
+- 改动面：`tools/live-voice/`（新增）+ `app/storage.py`（`Store.live_summary`：COUNT/SUM/COALESCE，双后端安全）+ `app/admin.py`（`/api/overview` 两分支加 `live`）+ `app/static/index.html`（概览 KPI tile）
+- 回归测试 R217/R218（`test_r217_live_client` 客户端+README 结构锚点；`test_r218_live_summary_kpi` 用「差值」断言 overview.live 的轮次/时长/费用增量 + 前端 tile 锚点，规避 session 级共享 store 被前序 R213 live 测试写行的污染）；hermetic 全量 190 过 + 7 PG skip
+
 ## [2.2.4] - 2026-12-18
 
 ### 新增：模型上下文大小列（R214，extra.model_context_length 提入模型列表）
