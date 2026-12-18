@@ -7427,23 +7427,38 @@ def test_r216_aggregate_context_passthrough(client, hdr, upstream_port):
         finally:
             client.delete("/api/aggregates/r216min", headers=hdr)
 
-        # ② 有条目未配窗口 → 无法保证安全下界 → 不暴露（列表 + 单查都不带该键）
+        # ②③ 条目窗口未配置 → 不暴露（「混合：部分配了部分没配」+「全都没配」两档，均不带该字段、绝不返回 0）
         rp = client.post("/api/providers", headers=hdr, json={
             "platform": "r216c", "name": "R216 c（无窗口）", "type": "openai",
             "base_url": f"http://127.0.0.1:{upstream_port}/v1", "api_keys": ["pk"],
             "models": ["noctx"]})
         assert rp.status_code == 200, rp.text
+        rp2 = client.post("/api/providers", headers=hdr, json={
+            "platform": "r216d", "name": "R216 d（无窗口）", "type": "openai",
+            "base_url": f"http://127.0.0.1:{upstream_port}/v1", "api_keys": ["pk"],
+            "models": ["noctx2"]})
+        assert rp2.status_code == 200, rp2.text
         rb = client.post("/api/aggregates", headers=hdr,
                          json={"name": "r216mix", "entries": ["r216a/big", "r216c/noctx"]})
         assert rb.status_code == 200, rb.text
+        rn = client.post("/api/aggregates", headers=hdr,
+                         json={"name": "r216none", "entries": ["r216c/noctx", "r216d/noctx2"]})
+        assert rn.status_code == 200, rn.text
         try:
             data = {x["id"]: x for x in client.get("/v1/models", headers=bh).json()["data"]}
+            # ② 混合：有条目配了 → 无法保证安全下界 → 不带 context_length 键（列表 + 单查都不带）
             assert "context_length" not in data["r216mix"], data["r216mix"]
-            single = client.get("/v1/models/r216mix", headers=bh)
-            assert single.status_code == 200 and "context_length" not in single.json(), single.text
+            single_m = client.get("/v1/models/r216mix", headers=bh)
+            assert single_m.status_code == 200 and "context_length" not in single_m.json(), single_m.text
+            # ③ 全都没配：同样不带 context_length 键（不是 context_length:0，而是整个键缺席）
+            assert "context_length" not in data["r216none"], data["r216none"]
+            single_n = client.get("/v1/models/r216none", headers=bh)
+            assert single_n.status_code == 200 and "context_length" not in single_n.json(), single_n.text
         finally:
             client.delete("/api/aggregates/r216mix", headers=hdr)
+            client.delete("/api/aggregates/r216none", headers=hdr)
             client.delete("/api/providers/r216c", headers=hdr)
+            client.delete("/api/providers/r216d", headers=hdr)
     finally:
         client.delete("/api/providers/r216a", headers=hdr)
         client.delete("/api/providers/r216b", headers=hdr)
