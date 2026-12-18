@@ -916,6 +916,19 @@ async def index():
     return PlainTextResponse("llm-relay 已启动，但 app/static/index.html 缺失。", status_code=500)
 
 
+@app.get("/demo/live", include_in_schema=False)
+async def demo_live():
+    """v2.2.5 R219：Live 语音参考客户端（/v1/live 官方可交付页）——生产直接 serve，免单独
+    起静态服务。页面从自身地址推导 WS 基址（https→wss；去页尾 /demo/live、留 base_path 如
+    /llmrelay，拼 /v1/live）；模型支持 ?model= 预填（非机密）；key 不进页面 URL（可分享不泄
+    key），连接时随 WS 握手以 ?key= 传（浏览器 WS 设不了鉴权头）。base_path 下经中间件在
+    /llmrelay/demo/live 亦可达。"""
+    page = STATIC_DIR / "live.html"
+    if page.exists():
+        return FileResponse(str(page), headers={"Cache-Control": "no-store"})
+    return PlainTextResponse("llm-relay 已启动，但 app/static/live.html 缺失。", status_code=500)
+
+
 @app.get("/favicon.ico", include_in_schema=False)
 async def favicon():
     return PlainTextResponse("", status_code=204)

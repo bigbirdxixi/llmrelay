@@ -11,6 +11,12 @@
 - 改动面：`tools/live-voice/`（新增）+ `app/storage.py`（`Store.live_summary`：COUNT/SUM/COALESCE，双后端安全）+ `app/admin.py`（`/api/overview` 两分支加 `live`）+ `app/static/index.html`（概览 KPI tile）
 - 回归测试 R217/R218（`test_r217_live_client` 客户端+README 结构锚点；`test_r218_live_summary_kpi` 用「差值」断言 overview.live 的轮次/时长/费用增量 + 前端 tile 锚点，规避 session 级共享 store 被前序 R213 live 测试写行的污染）；hermetic 全量 190 过 + 7 PG skip
 
+### 新增：Live 语音客户端生产可直接用（R219，`GET /demo/live` 直接 serve，免单独静态服务）
+- 动机：R217 的客户端原在 `tools/live-voice/`（需自己起静态服务 + 手填 `ws://127.0.0.1:8800`），生产上不好直接用；用户要「整合进项目，生产上 `https://域名/llmrelay/…` 直接开」
+- 现语义：客户端单一来源迁到 `app/static/live.html`（删 `tools/live-voice/` 防两份漂移）；新增路由 `GET /demo/live`（`include_in_schema=False`，`FileResponse` 同 `/` 体例，`no-store`）→ 生产上开 `https://host/llmrelay/demo/live`（根部署 `https://host/demo/live`）。页面**从自身地址自动推导 WS 基址**：`(https→wss) + host + (pathname 去页尾 /demo/live、留 base_path) + /v1/live`——子路径部署得 `wss://host/llmrelay/v1/live`、根部署得 `wss://host/v1/live`，开箱免手填；模型支持 `?model=` 预填；**key 不进页面 URL**（可分享不泄 key），连接时随 WS 握手 `?key=` 传（浏览器 WS 设不了鉴权头，`/v1/live` 按 Bearer 或 `?key=` 鉴权）
+- 改动面：`app/static/live.html`（迁自 tools + 自动推导 + 文案校正）+ `app/main.py`（`GET /demo/live`）+ 删 `tools/live-voice/`
+- 回归测试 R219（`test_r217_live_client` 重指 `app/static/live.html` 锚点含自动推导；`test_r219_live_demo_route`：`GET /demo/live` 200 + text/html + 页内锚点）；hermetic 全量 191 过 + 7 PG skip
+
 ## [2.2.4] - 2026-12-18
 
 ### 新增：模型上下文大小列（R214，extra.model_context_length 提入模型列表）

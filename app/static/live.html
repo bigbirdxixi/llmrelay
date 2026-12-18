@@ -83,7 +83,7 @@
     <div class="row">
       <div class="field">
         <label>中转 WebSocket 地址</label>
-        <input type="text" id="wsBase" value="ws://127.0.0.1:8800/v1/live">
+        <input type="text" id="wsBase" value="" placeholder="自动（留空=按本页地址推导 /v1/live）">
       </div>
     </div>
     <div class="row">
@@ -141,6 +141,19 @@
   const $ = (id) => document.getElementById(id);
   const logEl = $("log");
   const chips = { ws: $("chipWs"), mic: $("chipMic"), speak: $("chipSpeak") };
+
+  // v2.2.5 R219：生产直接 serve（GET /demo/live，base_path 下为 /llmrelay/demo/live）——
+  // 从本页地址推导 WS 基址（https→wss；去页尾 /demo/live、留 base_path 如 /llmrelay）；
+  // 模型支持 ?model= 预填（非机密，可选）。key 不进页面 URL（页面可分享不泄 key）；连接时随
+  // WS 握手以 ?key= 传（浏览器 WS 设不了鉴权头，/v1/live 按 Bearer 或 ?key= 鉴权）。
+  (function prefillLiveCfg() {
+    const qp = new URLSearchParams(location.search);
+    if (qp.get("model")) $("model").value = qp.get("model");
+    const autoBase = (location.protocol === "https:" ? "wss://" : "ws://") +
+      location.host + location.pathname.replace(/\/demo\/live$/, "") + "/v1/live";
+    $("wsBase").value = localStorage.getItem("livewsbase") || autoBase;
+  })();
+  $("wsBase").addEventListener("change", () => localStorage.setItem("livewsbase", $("wsBase").value.trim()));
 
   localStorage.setItem("livekey", localStorage.getItem("livekey") || "");
   if (localStorage.getItem("livekey")) $("key").value = localStorage.getItem("livekey");

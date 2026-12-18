@@ -7466,34 +7466,37 @@ def test_r216_aggregate_context_passthrough(client, hdr, upstream_port):
 
 # ---------------------------------------------------------------- R217 Live 语音参考客户端（v2.2.5）
 def test_r217_live_client():
-    """v2.2.5 R217：把 /v1/live 参考客户端收编进仓库 tools/live-voice/（官方可交付客户端，
-    替掉仓库外的 throwaway llm-live-demo）+ README 30 秒起法。零 app/ 改动（/v1/live 传输与
-    计费由 R212/R213 覆盖）；本测做纯前端结构锚点，防后续重构悄悄删关键链路（WS 目标、
-    setup.model、麦克风上行、回播下行）或漏交付 README。"""
+    """v2.2.5 R217/R219：/v1/live 参考客户端（app/static/live.html，R219 起由 GET /demo/live
+    直接 serve，替掉仓库外 throwaway llm-live-demo 与已删的 tools/live-voice/）。零传输改动
+    （/v1/live 由 R212/R213 覆盖）；本测做纯前端结构锚点，防后续重构悄悄删关键链路
+    （setup.model、麦克风上行、回播下行、WS 基址自动推导）。"""
     from pathlib import Path
-
-    root = Path(__file__).resolve().parent.parent
-    page = root / "tools" / "live-voice" / "index.html"
-    readme = root / "tools" / "live-voice" / "README.md"
-    assert page.is_file(), "tools/live-voice/index.html 未交付"
-    assert readme.is_file(), "tools/live-voice/README.md 未交付"
-
-    html = page.read_text(encoding="utf-8")
+    html = (Path(__file__).resolve().parent.parent / "app" / "static" / "live.html").read_text(encoding="utf-8")
     for anchor in (
-        "v2.2.5 R217",                                          # 交付来源标注
-        "ws://127.0.0.1:8800/v1/live",                          # 默认 WS 目标（/v1/live）
-        "model: \"models/\" + model",                           # setup.model 前缀（relay R213 兜底改写）
-        "audio: { mimeType: \"audio/pcm;rate=16000\"",         # 麦克风 16kHz PCM 上行
-        "p.inlineData",                                          # 模型下行音频回播
-        "playPcm(",                                              # 播放入口
-        "realtimeInput",                                         # 上行容器
+        "v2.2.5 R217",                                        # 交付来源标注
+        "location.pathname.replace",                          # R219：WS 基址自动推导（去页尾 /demo/live 留 base_path）
+        '+ "/v1/live"',                                         # R219：推导结果拼 host+base_path+/v1/live
+        'model: "models/" + model',                            # setup.model 前缀（relay R213 兜底改写）
+        'audio: { mimeType: "audio/pcm;rate=16000"',          # 麦克风 16kHz PCM 上行
+        "p.inlineData",                                         # 模型下行音频回播
+        "playPcm(",                                             # 播放入口
+        "realtimeInput",                                        # 上行容器
+        'id="wsBase"',                                          # WS 基址输入框
     ):
-        assert anchor in html, f"tools/live-voice/index.html 缺 R217 锚点 {anchor!r}"
+        assert anchor in html, f"app/static/live.html 缺 R217/R219 锚点 {anchor!r}"
 
-    # README 须含「30 秒跑起来」与关键排错锚点
-    rmd = readme.read_text(encoding="utf-8")
-    for anchor in ("30 秒跑起来", "/v1/live", "sk-relay", "relay_connect_failed"):
-        assert anchor in rmd, f"tools/live-voice/README.md 缺 {anchor!r}"
+
+# ---------------------------------------------------------------- R219 /demo/live 路由（v2.2.5）
+def test_r219_live_demo_route(client):
+    """v2.2.5 R219：GET /demo/live 直接 serve 参考客户端（生产免单独起静态服务）——返回 200
+    text/html，body = app/static/live.html（含 WS 自动推导 + setup.model 锚点）。"""
+    r = client.get("/demo/live")
+    assert r.status_code == 200, r.text[:200]
+    assert "text/html" in r.headers.get("content-type", ""), dict(r.headers)
+    body = r.text
+    for anchor in ("v2.2.5 R217", "location.pathname.replace",
+                   '+ "/v1/live"', 'model: "models/" + model'):
+        assert anchor in body, f"GET /demo/live 返回页缺锚点 {anchor!r}"
 
 
 # ---------------------------------------------------------------- R218 概览「实时语音」KPI（v2.2.5）
