@@ -4,6 +4,12 @@
 
 ## [2.2.4] - 2026-12-18
 
+### 新增：模型上下文大小列（R214，extra.model_context_length 提入模型列表）
+- 动机：此前各模型上下文窗口要手写到「高级配置 JSON」的 `extra.model_context_length`（`{"模型名": 512000}`），不方便且易错；用户要求在模型列表加一列「上下文大小」（别名与价格规则之间）直观配置
+- 现语义：「编辑平台」弹窗模型列表新增「上下文大小」列（列序：模型名/模型类型/别名/上下文大小/价格规则/思考模式/关闭写法）；填正整数 = 该模型上游上下文窗口，relay 经 /v1/models 的 `context_length` 暴露给客户端（R148 语义不变），留空 = 不暴露。列即权威：保存时按当前模型清单再生 `extra.model_context_length`（空 = 删该模型条目），已删模型不留陈旧条目（同 model_kind 体例）；`'*'` 通配兜底列无法表达、从高级 JSON 原样保留
+- 改动面：`app/static/index.html`（mctx 输入 + hctx 表头 + ctxChanged 处理器 + S.editCtx 初始化/applyPreset 预填 + saveProvider 再生 model_context_length + 「模型级设置/高级 JSON」两处标签措辞 + CSS 列宽 1:1）
+- 回归测试 R214（test_r214_context_length_column：index.html 结构锚点 + 列序断言（行与表头均「别名 < 上下文大小 < 价格规则」））；保存期再生逻辑（列值生效 / '*' 保留 / 陈旧丢弃 / 空=不暴露 / 字符串转 int / 零值不写）会话内 node 抽真实提交文本 8 用例全绿；后端 /v1/models 的 context_length 暴露由 R148 覆盖
+
 ## [2.2.3] - 2026-12-13
 
 ### 新增：Live 会话计费（R213，/v1/live 按绑定价格规则扣费 + 进统计）

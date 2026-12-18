@@ -7304,3 +7304,40 @@ def test_r213_live_turn_binary_frames(client, hdr, monkeypatch):
             client.post("/api/pricing-rules", headers=hdr, json={"rules": pre_rules})
             client.delete(f"/api/providers/{PROV}", headers=hdr)
             client.delete(f"/api/keys/{kid}", headers=hdr)
+
+
+# ---------------------------------------------------------------- R214 上下文大小列（v2.2.4）
+def test_r214_context_length_column():
+    """v2.2.4 R214：把 extra.model_context_length 提为模型列表「上下文大小」列（别名与价格规则之间），列即权威。
+
+    后端 /v1/models 暴露 context_length 由 R148 覆盖（registry._context_length 消费 extra.model_context_length）；
+    本测为纯前端改动，按 R211 体例做 index.html 结构锚点 + 列序断言，防后续重构悄悄删列/错列序。
+    保存期再生逻辑（列值生效 / '*' 通配保留 / 已删模型不留陈旧条目 / 空=不暴露）已在会话内用 node 抽真实文本执行 8 用例全绿。"""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    html = (root / "app" / "static" / "index.html").read_text(encoding="utf-8")
+
+    # 结构锚点：表头 / 行输入 / 变更处理 / 初始化 / 保存期再生块
+    for anchor in (
+        'class="hcell hctx"',                              # 表头「上下文大小」列
+        'class="mctx" type="number"',                      # 行内输入（type=number）
+        'onchange="ctxChanged(this)"',                      # 行内变更钩子
+        "function ctxChanged(sel)",                         # 处理器定义（写 S.editCtx）
+        "S.editCtx = {}",                                    # editProvider 初始化
+        "// v2.2.4 R214：上下文大小列（extra.model_context_length）",  # saveProvider 再生块
+        "extra.model_context_length = _ctx",                 # 再生结果回写
+    ):
+        assert anchor in html, f"index.html 缺 R214 锚点 {anchor!r}"
+
+    # 列序（行模板内）：别名 < 上下文大小 < 价格规则
+    i_alias = html.index('placeholder="别名（可选）"')
+    i_ctx = html.index('class="mctx" type="number"')
+    i_rule = html.index('class="mprs"')
+    assert i_alias < i_ctx < i_rule, "「上下文大小」列须位于「别名」与「价格规则」之间（行）"
+
+    # 列序（表头模板内）：别名 < 上下文大小 < 价格规则（与行 1:1 对齐）
+    ih_alias = html.index('class="hcell halias"')
+    ih_ctx = html.index('class="hcell hctx"')
+    ih_rule = html.index('class="hcell hprule"')
+    assert ih_alias < ih_ctx < ih_rule, "表头「上下文大小」列须位于「别名」与「价格规则」之间（表头）"
