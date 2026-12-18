@@ -16,6 +16,11 @@
 - 改动面：`app/registry.py`（`fetch_models_meta` 返回 (names, model_context)，`fetch_models` 委托之、名字语义不变）+ `app/admin.py`（available-models 带出 `model_context`；refresh-models 写回仍仅名字、绝不把窗口写进 extra）+ `app/static/index.html`（fetchAvailableModels 按平台缓存 `S.availCtx`、addModel 预填不覆盖已填值、delModel 清 editCtx、标签说明）
 - 回归测试 R215（test_r215_fetch_models_context_meta：假上游 `/ctxmeta/v1/models` 7 条目混合形态 → model_context 恰抓 3 条合法值、models 清单语义不变、refresh-models 不写 extra + 前端锚点）；hermetic 全量 194 过
 
+### 修复：模型列表「上下文大小」与「价格规则」列间宽视口留白过大（R214 视觉细调，用户 8800 截图反馈）
+- 动机：宽视口下表头 `.hprule` 与行内 `.mprs`（价格规则尾部块）都带 `margin-left:auto`，把所有富余空间全塞进「上下文大小」与「价格规则」之间，形成中段大空洞（用户 8800 截图：两列间空太多）
+- 现语义：模型名列（`.mrow .mono.mname` / `.mhead .hname`）由固定 `flex:0 0 360px` 改 `flex:1 1 360px`（min-width:0）吸收宽视口富余空间；尾部块（价格规则/思考/关闭写法）去掉 `margin-left:auto`，紧接「上下文大小」列排布（标准 8px 控件间距），中段不再有空洞；表头与行均以名列为唯一弹性列且同宽 → 各列边界保持 1:1 对齐
+- 改动面：`app/static/index.html`（4 处 CSS：`.mname`/`.hname` 改 flex:1、`.mprs`/`.mhead .hcell.hprule` 去 `margin-left:auto` + 注释更新）；列序/列宽语义零改动、回归锚点（test_r214/test_r215）零改动；几何以独立浏览器 `getBoundingClientRect` 实测「上下文↔价格」间距=8px、`.mprs`/`.hprule` margin-left=0（中段空洞消除）；表头与行均以名列为唯一弹性列、子项同宽 → 各列边界保持 1:1 对齐（用户 8800 实页确认）
+
 ## [2.2.3] - 2026-12-13
 
 ### 新增：Live 会话计费（R213，/v1/live 按绑定价格规则扣费 + 进统计）
