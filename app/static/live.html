@@ -152,7 +152,7 @@
     const qp = new URLSearchParams(location.search);
     if (qp.get("model")) localStorage.setItem("livemodel", qp.get("model"));
     const autoBase = (location.protocol === "https:" ? "wss://" : "ws://") +
-      location.host + location.pathname.replace(/\/demo\/live$/, "") + "/v1/live";
+      location.host + location.pathname.replace(/\/demo\/live$/, "") + "/v1/live";  // 与 /v1/models 一致用前缀；服务端 R221 已让 base_path 覆盖 WS（root/前缀都通，直连前缀不再 403）
     $("wsBase").value = localStorage.getItem("livewsbase") || autoBase;
   })();
   $("wsBase").addEventListener("change", () => localStorage.setItem("livewsbase", $("wsBase").value.trim()));

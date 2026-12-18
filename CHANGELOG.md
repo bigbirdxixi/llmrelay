@@ -23,6 +23,12 @@
 - 改动面：`app/registry.py`（`model_index` 附 `model_kind`，别名条目取目标模型的 kind）+ `app/main.py`（`list_models`/`get_model` OpenAI 响应付 `model_kind`）+ `app/static/live.html`（`#modelSel` 下拉 + `refreshLiveModels` 拉取/过滤/驱动 `#model`）
 - 回归测试 R220（`test_r220_live_models_in_list`：建 live-kind + 普通模型 provider → 断言 `/v1/models` 里 live 带 `model_kind=live`、普通不带 + 前端 `modelSel`/`model_kind` 过滤锚点）；hermetic 全量 192 过 + 7 PG skip；PG 重放 199/199 全绿
 
+### 修复：WebSocket 也走 base_path（前缀 `/llmrelay/v1/live` 不再 403）（R221）
+- 根因：`base_path` 中间件是 `@app.middleware("http")`（只覆盖 HTTP），WS 升级不经过它 → `/v1/live` 只注册在 root，直连 `/llmrelay/v1/live`（带前缀）返回 403，而 `/v1/models` 走 HTTP 故前缀有效（200）。即 HTTP 带前缀可用、WS 不可 → 不一致
+- 修：新增 `_BasePathWS`（纯 ASGI 中间件，对 websocket scope 复用同一套前缀 strip + root_path），`app.add_middleware(_BasePathWS)`；现 `/v1/live` root 与 `/llmrelay/v1/live` 前缀都 101（实测真 key 两者 101）。`/v1/live` 文档注释同步
+- 页面：live.html WS 改为与 `/v1/models` 一致用 page 前缀（`prefix + "/v1/live"`），不再 hardcode root；手填框去掉已并入 R220（纯下拉 `#modelSel` 驱动）
+- 回归：`test_r221_ws_prefix_base_path`（前缀/根 WS 都不应在路由层 403/404 拒绝 + 页用前缀锚点）；hermetic 193 过 + 7 PG skip；PG 重放 200/200 全绿
+
 ## [2.2.4] - 2026-12-18
 
 ### 新增：模型上下文大小列（R214，extra.model_context_length 提入模型列表）

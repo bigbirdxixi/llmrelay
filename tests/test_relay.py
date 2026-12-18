@@ -7556,3 +7556,41 @@ def test_r218_live_summary_kpi(client, hdr):
     html = html.read_text(encoding="utf-8")
     assert "<div class=\"k\">实时语音</div>" in html, "index.html 缺「实时语音」KPI tile"
     assert "(ov.live||{}).turns" in html, "KPI tile 未读 ov.live.turns（缺兜底）"
+
+
+# ---------------------------------------------------------------- R221 WS 也走 base_path（前缀 /llmrelay/v1/live 不再 403）（v2.2.5）
+def test_r221_ws_prefix_base_path(client, hdr):
+    """R221：/v1/live 的 base_path 也适用于 WebSocket 升级（_BasePathWS 中间件），
+    故前缀 /llmrelay/v1/live 与 root /v1/live 都能路由到 live_ws，不会在路由层 403/404。
+    用有效 test key + 无效模型：应到达 live 门槛并以 4404（模型未找到）关闭；未修则前缀版 403/404 握手拒绝。"""
+    from starlette.websockets import WebSocketDisconnect
+    key = hdr["authorization"]
+    if key.startswith("Bearer "):
+        key = key[7:]
+    for path in ("/llmrelay/v1/live", "/v1/live"):
+        # 核心回归：前缀/根 WS 都应能路由到 live_ws（握手不被 403/404 拒绝）——
+        # 未修（WS 不过 base_path）时 /llmrelay/v1/live 会 403/404；修好后接受连接（随后可能 4404 模型未找到或保持开放）。
+        code = None
+        try:
+            with client.websocket_connect(f"{path}?model=__r221_none__&key={key}") as ws:
+                try:
+                    ws.receive_json()
+                except WebSocketDisconnect as e:
+                    code = e.code
+                except Exception as e:
+                    code = e
+        except WebSocketDisconnect as e:
+            code = e.code
+        except Exception as e:  # 握手层 HTTP 拒绝（403/404）
+            code = e
+        if isinstance(code, int):
+            assert code not in (403, 404), f"{path}: 路由层 {code} 拒绝（WS base_path 中间件未生效）"
+        else:
+            msg = str(code)
+            assert "403" not in msg and "404" not in msg, \
+                f"{path}: 路由层 403/404 拒绝（WS base_path 中间件未生效）: {msg[:120]}"
+    # 页面：WS 也与 /v1/models 一致用 page 前缀（R221），不 hardcode root
+    from pathlib import Path
+    html = (Path(__file__).resolve().parent.parent / "app" / "static" / "live.html").read_text(encoding="utf-8")
+    assert 'location.pathname.replace(/\\/demo\\/live$/, "") + "/v1/live"' in html, \
+        "live.html WS 应与 /v1/models 一致用前缀（R221）"

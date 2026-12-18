@@ -147,6 +147,27 @@ async def _base_path(request: Request, call_next):
     return await call_next(request)
 
 
+class _BasePathWS:
+    """base_path 也适用于 WebSocket 升级（R221 修）。
+
+    原因：HTTP 的 base_path 走 @app.middleware("http")（只覆盖 http），WS 升级不经过它，
+    导致 /llmrelay/v1/live 直连时 403、而 root /v1/live 可用（/v1/models 走 HTTP 故前缀有效）。
+    这里对 websocket scope 重复做同一套前缀 strip → 两者（root /v1/live 与
+    /llmrelay/v1/live）都通。http 走上面的 _base_path，本类只动 websocket。"""
+    def __init__(self, app):
+        self.app = app
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") == "websocket":
+            base = config.get_base_path()
+            path = scope.get("path") or ""
+            if base and path.startswith(base + "/"):
+                scope["path"] = path[len(base):] or "/"
+                scope["root_path"] = (scope.get("root_path") or "") + base
+        await self.app(scope, receive, send)
+
+app.add_middleware(_BasePathWS)
+
+
 app.include_router(admin_router)
 
 
@@ -766,8 +787,10 @@ async def live_ws(websocket: WebSocket):
 
     用法：ws(s)://host/v1/live?model=<聚合或平台模型>（鉴权：Authorization Bearer 头或 ?key= 查询参数）。
     客户端直接讲 Google Live JSON 协议；llmrelay 只做鉴权/模型路由/key 钉定/透传（计费 v1 = 日志）。
-    注意：WS 端点不过 base_path 中间件——子路径部署客户端连 ws://<host>/v1/live（不带前缀）；
-    生产 nginx 已剥 /llmrelay 前缀，两种形态都通。"""
+    注意：/v1/live 现在同样走 base_path（R221：WS 升级也经 _BasePathWS 中间件 strip 前缀），
+    所以 root `ws://<host>/v1/live` 与带前缀 `ws://<host>/llmrelay/v1/live`（直连或 nginx 剥前缀）两者都通；
+    旧实现 HTTP 走 base_path、WS 不过（只覆盖 http）导致带前缀 WS 直连 403——现已修。
+    """
     await live_mod.handle(websocket, websocket.app.state)
 
 
