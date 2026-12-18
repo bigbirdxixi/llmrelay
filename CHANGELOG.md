@@ -2,6 +2,8 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/)，版本号用 SemVer。
 
+## [2.2.5] - 2026-12-18
+
 ## [2.2.4] - 2026-12-18
 
 ### 新增：模型上下文大小列（R214，extra.model_context_length 提入模型列表）
