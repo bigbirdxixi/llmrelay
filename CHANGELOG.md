@@ -2,6 +2,8 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/)，版本号用 SemVer。
 
+## [2.2.6] - 2026-12-21
+
 ## [2.2.5] - 2026-12-18
 
 ### 新增：Live 语音参考客户端 + 概览「实时语音」KPI（R217/R218，把 /v1/live 做成可交付、可计量的一等公民）
