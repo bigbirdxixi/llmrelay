@@ -319,6 +319,11 @@ tbody tr:hover td{background:#101a28}
     <div id="tenantMsPanel" style="display:none;position:absolute;left:0;top:calc(100% + 4px);z-index:60;width:320px;max-width:calc(100vw - 20px);max-height:340px;overflow:auto;background:var(--panel,#151c28);border:1px solid var(--border,#2a3646);border-radius:8px;box-shadow:0 10px 28px rgba(0,0,0,.5);padding:6px;box-sizing:border-box"></div>
   </div>
     <span class="pill" id="who" style="max-width:220px;overflow:hidden;text-overflow:ellipsis"></span>
+    <div id="demoMs" style="display:none;position:relative">
+    <button id="demoMsBtn" class="btn sm" onclick="toggleDemoMs(event)"
+            style="display:flex;align-items:center;gap:6px">Demo <span class="dim">▾</span></button>
+    <div id="demoMsPanel" style="display:none;position:absolute;right:0;top:calc(100% + 4px);z-index:60;min-width:230px;max-width:calc(100vw - 20px);max-height:300px;overflow:auto;background:var(--panel,#151c28);border:1px solid var(--border,#2a3646);border-radius:8px;box-shadow:0 10px 28px rgba(0,0,0,.5);padding:6px;box-sizing:border-box"></div>
+    </div>
     <button class="btn sm" onclick="refreshAll()">刷新</button>
     <button class="btn sm" onclick="logout()">退出</button>
   </header>
@@ -539,6 +544,7 @@ async function enterApp(){
   $("#login").style.display = "none";
   $("#app").style.display = "block";
   await buildTenantPicker();
+  loadDemoLinks();   // v2.2.6 R222：demo 参考客户端入口（公开 GET /api/demo；RELAY_DEMO 空 = 隐藏）
   await refreshAll();
 }
 /* 账号多选器：默认「只看我的数据」；可勾多个账号一起看（汇总、带账号归属、只读） */
@@ -633,6 +639,34 @@ async function buildTenantPicker(){
 document.addEventListener("click", e => {
   const p = $("#tenantMsPanel");
   if(p && p.style.display !== "none" && !e.target.closest("#tenantMs")) p.style.display = "none";
+});
+
+/* v2.2.6 R222：Demo 参考客户端入口——数据源 GET /api/demo（RELAY_DEMO 开启且页面已发布的
+   demo 页，公开只读）；列表为空（RELAY_DEMO 缺省/空 = 全部关闭）→ 入口隐藏。
+   链接新标签打开（target=_blank），地址 = BASE + /demo/<name>（含 base_path 前缀）。 */
+async function loadDemoLinks(){
+  try{
+    const r = await fetch(BASE + "/api/demo", {credentials: "same-origin"});
+    if(!r.ok) return;
+    const list = ((await r.json()).demos) || [];
+    if(!list.length) return;                      // 全部关闭 → 入口隐藏
+    $("#demoMs").style.display = "";
+    $("#demoMsPanel").innerHTML = list.map(d =>
+      `<a href="${BASE + d.url}" target="_blank" rel="noopener"
+         style="display:block;padding:7px 9px;color:var(--fg,#e6e9f0);text-decoration:none;font-size:13px;border-radius:6px"
+         onmouseover="this.style.background='rgba(79,140,255,.14)'" onmouseout="this.style.background=''">${esc(d.label)}<span class="dim" style="float:right;font-size:12px">${esc(d.url)}</span></a>`
+    ).join("");
+  }catch(e){}                                     // 拉取失败 → 入口保持隐藏，不挡控制台
+}
+function toggleDemoMs(e){
+  e.stopPropagation();
+  const p = $("#demoMsPanel");
+  if(!p) return;
+  p.style.display = p.style.display === "none" ? "" : "none";
+}
+document.addEventListener("click", e => {
+  const p = $("#demoMsPanel");
+  if(p && p.style.display !== "none" && !e.target.closest("#demoMs")) p.style.display = "none";
 });
 
 /* ---------------- 图表 ---------------- */

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import time
 from pathlib import Path
@@ -125,5 +126,29 @@ SSL_KEYFILE = os.getenv("RELAY_SSL_KEYFILE", "").strip()
 FORWARDED_ALLOW_IPS = os.getenv("RELAY_FORWARDED_ALLOW_IPS", "127.0.0.1").strip()
 # 控制台跨域白名单，逗号分隔；默认 * （本地工具方便，公网部署建议收紧）
 CORS_ORIGINS = [o.strip() for o in os.getenv("RELAY_CORS_ORIGINS", "*").split(",") if o.strip()] or ["*"]
+
+# ---- Demo 参考客户端页开关（v2.2.6 R222） ----
+# 单环境变量 RELAY_DEMO（生产经 docker-compose/.env 注入）：逗号分隔的 demo 页名子集，
+# 可选 live / chat / image / video，可设一个或多个，如 RELAY_DEMO=live,chat。
+# 未设或空 = 全部 demo 页关闭（GET /demo/<name> → 404、控制台入口隐藏）。
+# 未知名忽略（启动日志告警）；image/video 为预留位，页面未发布前开了也是 404「未发布」。
+DEMO_ALL_NAMES = ("live", "chat", "image", "video")
+
+
+def parse_demo_env(raw: "str | None") -> set:
+    """解析 RELAY_DEMO 原始值 → 开启的 demo 名集合（空/未设 = 空集；未知名丢弃）。"""
+    out = set()
+    for part in (raw or "").split(","):
+        p = part.strip()
+        if not p:
+            continue
+        if p in DEMO_ALL_NAMES:
+            out.add(p)
+        else:
+            logging.getLogger("relay").warning("RELAY_DEMO 含未知 demo 名 %r（可用：%s），已忽略", p, ",".join(DEMO_ALL_NAMES))
+    return out
+
+
+DEMO_ENABLED: set = parse_demo_env(os.getenv("RELAY_DEMO", ""))
 
 

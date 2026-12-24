@@ -7489,14 +7489,22 @@ def test_r217_live_client():
 # ---------------------------------------------------------------- R219 /demo/live 路由（v2.2.5）
 def test_r219_live_demo_route(client):
     """v2.2.5 R219：GET /demo/live 直接 serve 参考客户端（生产免单独起静态服务）——返回 200
-    text/html，body = app/static/live.html（含 WS 自动推导 + setup.model 锚点）。"""
-    r = client.get("/demo/live")
-    assert r.status_code == 200, r.text[:200]
-    assert "text/html" in r.headers.get("content-type", ""), dict(r.headers)
-    body = r.text
-    for anchor in ("v2.2.5 R217", "location.pathname.replace",
-                   '+ "/v1/live"', 'model: "models/" + model'):
-        assert anchor in body, f"GET /demo/live 返回页缺锚点 {anchor!r}"
+    text/html，body = app/static/live.html（含 WS 自动推导 + setup.model 锚点）。
+    v2.2.6 R222 起 /demo/<name> 由 RELAY_DEMO 开关控制、缺省（空）= 全关：本测临时把
+    config.DEMO_ENABLED 置 {"live"} 断言 200，finally 还原（开关本体回归见 test_r222）。"""
+    from app import config
+    _orig = set(config.DEMO_ENABLED)
+    config.DEMO_ENABLED = {"live"}
+    try:
+        r = client.get("/demo/live")
+        assert r.status_code == 200, r.text[:200]
+        assert "text/html" in r.headers.get("content-type", ""), dict(r.headers)
+        body = r.text
+        for anchor in ("v2.2.5 R217", "location.pathname.replace",
+                       '+ "/v1/live"', 'model: "models/" + model'):
+            assert anchor in body, f"GET /demo/live 返回页缺锚点 {anchor!r}"
+    finally:
+        config.DEMO_ENABLED = _orig
 
 
 # ---------------------------------------------------------------- R220 /v1/models 带 model_kind + live 模型下拉（v2.2.5）
@@ -7594,3 +7602,74 @@ def test_r221_ws_prefix_base_path(client, hdr):
     html = (Path(__file__).resolve().parent.parent / "app" / "static" / "live.html").read_text(encoding="utf-8")
     assert 'location.pathname.replace(/\\/demo\\/live$/, "") + "/v1/live"' in html, \
         "live.html WS 应与 /v1/models 一致用前缀（R221）"
+
+
+# ---------------------------------------------------------------- R222 demo 页开关 RELAY_DEMO + 控制台入口 + chat 参考客户端（v2.2.6）
+def test_r222_demo_switch():
+    """v2.2.6 R222：单环境变量 RELAY_DEMO 控制 demo 参考客户端页开关——逗号分隔子集
+    live,chat,image,video，缺省/空 = 全关；未知名忽略（启动日志告警）；image/video 为
+    预留位（页面未发布，开了也是 404「未发布」）。parse_demo_env 纯函数 + 模块缺省态。"""
+    from app import config
+    assert config.parse_demo_env("") == set()                        # 缺省/空 = 全关
+    assert config.parse_demo_env("live,chat") == {"live", "chat"}
+    assert config.parse_demo_env(" live , chat ,bogus ,image") == \
+        {"live", "chat", "image"}                                   # 空白容忍 + 未知名忽略
+    assert config.parse_demo_env(None) == set()                     # None 当空
+    # 测试环境未注入 RELAY_DEMO → 模块级缺省 = 空集（全关）
+    assert config.DEMO_ENABLED == set()
+
+
+def test_r222_demo_routes(client):
+    """R222：/demo/{name} 白名单路由 + GET /api/demo 数据源——默认（RELAY_DEMO 空）全关：
+    各 demo 页 404（已关闭/未发布/未知 三类文案区分）、/api/demo 空列表；RELAY_DEMO=live,chat
+    时 /demo/live 与 /demo/chat 200（含页面锚点）、image 仍 404「未发布」、/api/demo 只列
+    已发布且开启的页。改 config.DEMO_ENABLED 在 finally 还原（模块级全局态）。"""
+    from app import config
+    # 默认全关：三类 404 文案区分（关闭 / 未发布 / 未知）
+    r = client.get("/demo/live")
+    assert r.status_code == 404 and "已关闭" in r.json()["detail"], r.text
+    r = client.get("/demo/image")
+    assert r.status_code == 404 and "未发布" in r.json()["detail"], r.text
+    r = client.get("/demo/bogus")
+    assert r.status_code == 404 and "未知" in r.json()["detail"], r.text
+    assert client.get("/api/demo").json() == {"demos": []}
+    # 开 live+chat（模拟 RELAY_DEMO=live,chat 重启后的模块态）
+    _orig = set(config.DEMO_ENABLED)
+    config.DEMO_ENABLED = {"live", "chat"}
+    try:
+        r = client.get("/demo/live")
+        assert r.status_code == 200 and "text/html" in r.headers.get("content-type", ""), r.text[:200]
+        assert "v2.2.5 R217" in r.text
+        r = client.get("/demo/chat")
+        assert r.status_code == 200 and "text/html" in r.headers.get("content-type", ""), r.text[:200]
+        for anchor in ("v2.2.6 R222", "/chat/completions", 'id="modelSel"'):
+            assert anchor in r.text, f"chat.html 缺 R222 锚点 {anchor!r}"
+        assert client.get("/demo/image").status_code == 404          # 预留位仍「未发布」
+        assert client.get("/demo/bogus").status_code == 404          # 未知名
+        demos = {d["name"] for d in client.get("/api/demo").json()["demos"]}
+        assert demos == {"live", "chat"}, demos                      # 只列已发布且开启的页
+        labels = {d["name"]: d for d in client.get("/api/demo").json()["demos"]}
+        assert labels["chat"]["url"] == "/demo/chat"
+        assert labels["chat"]["label"] == "Chat 对话"
+    finally:
+        config.DEMO_ENABLED = _orig
+
+
+def test_r222_console_demo_entry():
+    """R222：控制台 header「Demo」入口——GET /api/demo 驱动（RELAY_DEMO 开启且已发布的页
+    逐条渲染为 target=_blank 链接，地址含 base_path 前缀 BASE），列表为空（全关）→ 入口隐藏；
+    前端结构锚点（防后续重构悄悄删入口）。"""
+    from pathlib import Path
+    html = (Path(__file__).resolve().parent.parent / "app" / "static" / "index.html")
+    html = html.read_text(encoding="utf-8")
+    for anchor in (
+        'id="demoMs"',                                              # 入口容器（缺省隐藏）
+        'id="demoMsBtn"',                                           # 按钮（下拉开合）
+        'id="demoMsPanel"',                                         # 下拉面板
+        "loadDemoLinks()",                                          # enterApp 内调用
+        'fetch(BASE + "/api/demo"',                                 # 数据源（含 base_path）
+        "target=\"_blank\" rel=\"noopener\"",                       # 新标签打开
+        "RELAY_DEMO 空 = 隐藏",                                     # 语义注释锚点
+        "toggleDemoMs(event)",                                      # 开合处理
+    ):
+        assert anchor in html, f"index.html 缺 R222 控制台 Demo 入口锚点 {anchor!r}"

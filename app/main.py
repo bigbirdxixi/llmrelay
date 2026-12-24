@@ -943,17 +943,53 @@ async def index():
     return PlainTextResponse("llm-relay 已启动，但 app/static/index.html 缺失。", status_code=500)
 
 
-@app.get("/demo/live", include_in_schema=False)
-async def demo_live():
-    """v2.2.5 R219：Live 语音参考客户端（/v1/live 官方可交付页）——生产直接 serve，免单独
-    起静态服务。页面从自身地址推导 WS 基址（https→wss；去页尾 /demo/live、留 base_path 如
-    /llmrelay，拼 /v1/live）；模型支持 ?model= 预填（非机密）；key 不进页面 URL（可分享不泄
-    key），连接时随 WS 握手以 ?key= 传（浏览器 WS 设不了鉴权头）。base_path 下经中间件在
-    /llmrelay/demo/live 亦可达。"""
-    page = STATIC_DIR / "live.html"
+# Demo 参考客户端页注册表（v2.2.6 R222）：name -> (页面文件, 展示名)。
+# image/video 为预留位（页面未发布，文件 None）——.env 开关已就位，后续版本落页面后在此补文件名即可。
+DEMO_PAGES = {
+    "live": ("live.html", "Live 语音"),
+    "chat": ("chat.html", "Chat 对话"),
+    "image": (None, "Image 图像"),
+    "video": (None, "Video 视频"),
+}
+
+
+@app.get("/demo/{name}", include_in_schema=False)
+async def demo_page(name: str):
+    """v2.2.5 R219 起 /demo/live 直接 serve 官方参考客户端（免单独起静态服务）；v2.2.6 R222
+    泛化为 /demo/{name} 白名单路由 + 单环境变量开关（RELAY_DEMO，config.DEMO_ENABLED）：
+    RELAY_DEMO 未设/空 = 全部 demo 页 404；设 "live,chat" = 开对应已发布页。
+    页面未发布（image/video 预留位）→ 404 带「未发布」说明。页面从自身地址推导 /v1 基址
+    （留 base_path 如 /llmrelay，https→wss 同理）；key 不进页面 URL。base_path 下经
+    中间件在 /llmrelay/demo/<name> 亦可达。"""
+    if name not in DEMO_PAGES:
+        return JSONResponse(
+            {"detail": f"未知 demo 页 {name}（可用名：live,chat,image,video；.env 设 RELAY_DEMO 开启后重启）"},
+            status_code=404)
+    page_file, _label = DEMO_PAGES[name]
+    if page_file is None:
+        return JSONResponse(
+            {"detail": f"demo 页 {name} 未发布（RELAY_DEMO 可设 live,chat,image,video，但 image/video 页面待后续版本）"},
+            status_code=404)
+    if name not in config.DEMO_ENABLED:
+        return JSONResponse(
+            {"detail": f"demo 页 {name} 已关闭（.env 设 RELAY_DEMO={name} 或逗号组合如 live,chat 开启后重启）"},
+            status_code=404)
+    page = STATIC_DIR / page_file
     if page.exists():
         return FileResponse(str(page), headers={"Cache-Control": "no-store"})
-    return PlainTextResponse("llm-relay 已启动，但 app/static/live.html 缺失。", status_code=500)
+    return PlainTextResponse(f"llm-relay 已启动，但 app/static/{page_file} 缺失。", status_code=500)
+
+
+@app.get("/api/demo", include_in_schema=False)
+async def demo_status():
+    """v2.2.6 R222：控制台 header「Demo」入口数据源——只列 RELAY_DEMO 开启 + 页面已发布
+    的 demo 页（公开只读；页本身开启即公开，无信息增量）。"""
+    demos = [
+        {"name": n, "label": label, "url": f"/demo/{n}"}
+        for n, (page_file, label) in DEMO_PAGES.items()
+        if page_file is not None and n in config.DEMO_ENABLED and (STATIC_DIR / page_file).exists()
+    ]
+    return {"demos": demos}
 
 
 @app.get("/favicon.ico", include_in_schema=False)

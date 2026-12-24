@@ -4,6 +4,13 @@
 
 ## [2.2.6] - 2026-12-21
 
+### 新增：demo 参考客户端页开关 + 控制台 Demo 入口 + Chat 参考客户端（R222）
+- 动机：R219 起 `/demo/live` 直接 serve 官方参考客户端，但下游要手动输全域名路径才能打开；且无开关（所有部署默认全开）。用户三条定案：① 控制台加 demo 链接入口（点一下就进，不手输全链接）；② 增加 chat/image/video 的 demo（本版只落 chat，image/video 留注册表占位）；③ 单变量 `RELAY_DEMO` 控制 demo 开关——逗号分隔子集 `live,chat,image,video`，缺省/空 = 全关，设了的开、没设的关
+- 现语义：`app/config.py` 解析 `RELAY_DEMO`（`DEMO_ALL_NAMES=(live,chat,image,video)`；空白容忍、未知名忽略 + 启动日志告警；`DEMO_ENABLED` 缺省空集 = 全关）；`app/main.py` `/demo/live` 泛化为 `/demo/{name}` 白名单路由（未知名 404「未知」/ 已发布但未开启 404「已关闭」/ image·video 预留位 404「未发布」，三类文案区分）+ 新增公开只读 `GET /api/demo`（只列 RELAY_DEMO 开启**且**页面已发布的 demo 页：name/label/url）；`app/static/chat.html`（新增，R222）= 官方 Chat 参考客户端：多轮对话 + SSE 流式（fetch + ReadableStream 零依赖），模型下拉自动拉本租户 `/v1/models` 过滤 chat 型（`model_kind` 未标或 `normal`，与 R220 同源），API 基址从本页地址自动推导（含 base_path），key 不进页面 URL（localStorage + Authorization 头）；`app/static/index.html` 控制台 header 加「Demo」下拉入口（`enterApp` 内 `loadDemoLinks()` 拉 `/api/demo` 驱动，逐条 `target=_blank` 链接，列表空 = 入口隐藏，不挡控制台）；`.env.example` 补 `RELAY_DEMO=` 说明行
+- 行为变更提醒：v2.2.5 的 `/demo/live` 是无条件 200，v2.2.6 起**缺省全关**——已有部署想继续用 demo 页需 `.env` 设 `RELAY_DEMO=live`（或 `live,chat`）并重启
+- 改动面：`app/config.py`（DEMO 解析）+ `app/main.py`（`/demo/{name}` 白名单 + `/api/demo`）+ `app/static/chat.html`（新增）+ `app/static/index.html`（header Demo 入口 + `loadDemoLinks`/`toggleDemoMs` + 点外关闭）+ `.env.example`（RELAY_DEMO 行）
+- 回归测试 R222（`test_r222_demo_switch` parse_demo_env 纯函数 + 模块缺省空集；`test_r222_demo_routes` 默认全关三类 404 文案区分 + `/api/demo` 空列表，开启后 live/chat 200 含页面锚点、image 仍「未发布」、`/api/demo` 只列已发布且开启；`test_r222_console_demo_entry` 控制台入口前端结构锚点；`test_r219` 同步改为临时 `config.DEMO_ENABLED={"live"}` 断言 200 + finally 还原）；hermetic 全量 196 过 + 7 PG skip；PG 重放 203/203 全绿
+
 ## [2.2.5] - 2026-12-18
 
 ### 新增：Live 语音参考客户端 + 概览「实时语音」KPI（R217/R218，把 /v1/live 做成可交付、可计量的一等公民）
