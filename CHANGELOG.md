@@ -2,6 +2,8 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/)，版本号用 SemVer。
 
+## [2.2.7] - 2026-12-24
+
 ## [2.2.6] - 2026-12-21
 
 ### 新增：demo 参考客户端页开关 + 控制台 Demo 入口 + Chat/Live 参考客户端（R222）
