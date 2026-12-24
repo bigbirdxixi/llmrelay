@@ -19,6 +19,10 @@
 - 改动面：`app/config.py`（`DEMO_PAGES` 表挪入 + `demo_available()`，live/main/tests 共用免环引）+ `app/registry.py`（`demo_pages` 标记项：load/save_demo_pages/_persist）+ `app/main.py`（`/v1/demo-access`）+ `app/live.py`（WS demo 硬控 4403 `demo_disabled`）+ `app/admin.py`（`/api/settings/demo` GET/POST）+ `app/static/index.html`（设置「Demo 页」组 `saveDemoPages` + 入口租户感知）+ `app/static/chat.html` / `app/static/live.html`（demo-access 门禁管线 `keyPipeline`/`liveKeyPipeline`）
 - 回归测试 R223（`test_r223_demo_tenant_gate`：registry 保存/重载/缺席默认全关/平台 upsert 不丢标记项；`/v1/demo-access` 无 key 401、未勾选空、勾选放行 + `/api/demo` 全局语义不变；`/api/settings/demo` 形状 + 未知名/缺字段 400 + POST 写本人租户；live WS 未勾选 4403 `demo_disabled` + 403 审计行、勾选过门禁（4404 模型门）、全局关仍 4403；chat/live/控制台前端结构锚点；`test_r222_console_demo_entry` 入口锚点同步租户感知数据源；test_r212/r213 系 7 个 live WS 测试加 `_r223_open_live_demo` 前置（勾选租户 live + 临时开全局开关，monkeypatch 自动还原））
 
+### 修复：设置页「Demo 页」组复选框行文字断行（R223 视觉细调）
+- 现象：截图/实测显示复选框行变成两行（「Live 语音 demo」/「页 /demo/live」）——根因是全局 CSS `input{...;width:100%;padding:8px 10px}`（index.html 全局表）把设置页复选框撑满 flex 行（getBoundingClientRect 实测 input 宽 1025px / 行高 39px 双行），把标签文字挤到 ~97px 造成断行
+- 修复：给复选框加 scoped 规则 `.demoCk{width:13px;height:13px;padding:0;margin:0;border:0;border-radius:0;background:transparent;flex:none;accent-color:var(--accent)}`（同 `#tenantMsPanel input[type=checkbox]` 体例，R223）——隔离实例实测 1600/1000/760 视口下行高 20px（单行）、input 13px、路径小字同行、scrollHeight==clientHeight（无断行）；前端无逻辑/JS 改动（纯 CSS）；hermetic 全量 197 过 + 7 PG skip（N=204）；8800 给用户 Ctrl+F5 强刷签收
+
 ## [2.2.5] - 2026-12-18
 
 ### 新增：Live 语音参考客户端 + 概览「实时语音」KPI（R217/R218，把 /v1/live 做成可交付、可计量的一等公民）

@@ -25,6 +25,11 @@ input,select,textarea{font:inherit;background:var(--panel2);color:var(--fg);
   cursor:pointer;font-size:13px;color:var(--fg);text-align:left}
 #tenantMsPanel input[type=checkbox]{width:13px;height:13px;padding:0;margin:0;border:0;
   border-radius:0;background:transparent;justify-self:start;accent-color:var(--accent)}
+/* v2.2.6 R223：设置页「Demo 页」组复选框——全局 input 规则（width:100%+padding）会把
+   checkbox 撑满 flex 行（实测 1025px），把标签文字挤到 ~97px 造成「demo/页」断行；
+   scoped 固定 13px（同 #tenantMsPanel 体例） */
+.demoCk{width:13px;height:13px;padding:0;margin:0;border:0;border-radius:0;
+  background:transparent;flex:none;accent-color:var(--accent)}
 #tenantMsPanel .tmrow-t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent)}
 textarea{resize:vertical;font-family:ui-monospace,Consolas,monospace;font-size:12.5px}
