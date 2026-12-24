@@ -7664,6 +7664,8 @@ def test_r222_demo_routes(client):
         ):
             assert anchor in r.text, f"live.html 缺 R222 改版锚点 {anchor!r}"
         assert 'id="wsBase"' not in r.text, "live.html WS 基址手填框应已删除（R222 改版）"
+        assert '"tools"' not in r.text and "tools:" not in r.text, \
+            "live.html 不应出现工具调用面（demo 页仅对话/语音验证用）"
         r = client.get("/demo/chat")
         assert r.status_code == 200 and "text/html" in r.headers.get("content-type", ""), r.text[:200]
         for anchor in (
@@ -7675,9 +7677,14 @@ def test_r222_demo_routes(client):
             'id="composer"',                   # 底部输入条
             'id="sugs"',                        # 空状态建议气泡
             'id="btnStart"',                    # key 门「开始对话」
-            'class="chips"',                    # 气泡容器
+            'class="chips"',                   # 气泡容器
         ):
             assert anchor in r.text, f"chat.html 缺 R222 锚点 {anchor!r}"
+        # 用户定案（2026-12-24）：demo chat 页仅对话验证用——无工具调用等其他能力面：
+        # 载荷固定 model/messages/stream（无 tools 字段），页面无工具 UI/入口
+        assert "stream_options" in r.text, "chat.html 载荷锚点缺失（model/messages/stream 固定验证形）"
+        assert '"tools"' not in r.text and "tools:" not in r.text, \
+            "chat.html 不应出现工具调用面（demo 页仅对话验证用）"
         assert client.get("/demo/image").status_code == 404          # 预留位仍「未发布」
         assert client.get("/demo/bogus").status_code == 404          # 未知名
         demos = {d["name"] for d in client.get("/api/demo").json()["demos"]}
