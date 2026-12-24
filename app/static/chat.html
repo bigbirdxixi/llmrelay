@@ -46,7 +46,7 @@
   #btnStart:hover{filter:brightness(1.1)}
   #btnStart:disabled{opacity:.4;cursor:not-allowed}
   .gfoot{display:flex;align-items:center;justify-content:space-between;margin-top:14px;font-size:11.5px;color:var(--muted)}
-  .gfoot b{color:var(--fg);font-weight:600;font-family:var(--mono)}
+  .gfoot b{color:var(--fg);font-weight:600;font-family:var(--mono);margin-left:6px}
   .gearbtn{position:absolute;top:14px;right:14px;width:30px;height:30px;border-radius:8px;border:1px solid var(--border);
            background:transparent;color:var(--muted);font-size:15px;cursor:pointer}
   .gearbtn:hover{color:var(--fg);border-color:var(--accent)}
@@ -141,6 +141,8 @@
     <label>下游 API Key</label>
     <input type="password" id="key" autocomplete="off" placeholder="控制台 → 设置 → 我的 API Key">
     <div class="ghint" id="keyHint"></div>
+    <label>模型（贴 key 后自动拉取本租户绑定的 chat 模型）</label>
+    <select id="modelGateSel"><option value="">— 填 key 后自动拉取 —</option></select>
     <div class="gfoot"><span>API 基址：<b id="baseEcho">按本页地址自动推导</b></span></div>
     <button id="btnStart" disabled>开始对话</button>
   </div>
@@ -261,15 +263,29 @@
   }
 
   // ---- 模型列表（chat 型：未标 model_kind 或 kind=normal；与 R220 同源） ----
+  // gate 卡片下拉（modelGateSel）与顶栏下拉（modelSel）同步填充：
+  // 卡片 = 「贴 key → 直接能下拉选」，顶栏 = 「对话中切模型」
   let models = [];
+  function fillModelSelects(state){
+    const want = new URLSearchParams(location.search).get("model") ||
+                 localStorage.getItem(LS.model) || models[0] || "";
+    const val = state === "ok" ? (models.includes(want) ? want : (models[0] || "")) : "";
+    let opts;
+    if(state === "fail") opts = '<option value="">— 拉取失败 —</option>';
+    else if(state === "empty") opts = '<option value="">— 未填 key —</option>';
+    else opts = '<option value="">— 选择模型 —</option>' +
+      models.map(id => `<option${id === val ? " selected" : ""}>${escH(id)}</option>`).join("");
+    ["modelSel", "modelGateSel"].forEach(id => { const s = $(id); s.innerHTML = opts; s.value = val; });
+    updateStart();
+  }
   async function refreshModels(){
-    const sel = $("modelSel"), key = keyNow();
-    sel.innerHTML = '<option value="">拉取中…</option>';
-    if(!key){ sel.innerHTML = '<option value="">— 未填 key —</option>'; return; }
+    const key = keyNow();
+    if(!key){ models = []; fillModelSelects("empty"); return; }
+    ["modelSel", "modelGateSel"].forEach(id => $(id).innerHTML = '<option value="">拉取中…</option>');
     try{
       const r = await fetch(apiBase() + "/models", { headers: { "Authorization": "Bea" + "rer " + key } });
       if(!r.ok){
-        sel.innerHTML = `<option value="">— 拉取失败（HTTP ${r.status}）—</option>`;
+        models = []; fillModelSelects("fail");
         hint(r.status === 401 ? "key 无效或无权限（401）" : "模型列表拉取失败（HTTP " + r.status + "，检查 API 基址/key）", true);
         return;
       }
@@ -277,19 +293,16 @@
       const seen = new Set();
       models = (j.data || []).filter(m => !m.model_kind || m.model_kind === "normal")
         .map(m => m.id).filter(id => !seen.has(id) && seen.add(id));
-      sel.innerHTML = '<option value="">— 选择模型 —</option>' +
-        models.map(id => `<option>${escH(id)}</option>`).join("");
-      const want = new URLSearchParams(location.search).get("model") ||
-                   localStorage.getItem(LS.model) || models[0] || "";
-      sel.value = models.includes(want) ? want : (models[0] || "");
+      fillModelSelects("ok");
       if(!models.length) hint("该租户暂无 chat 型模型（在控制台先接入一个 chat 模型）", true);
       else hint(models.length + " 个 chat 模型就绪", false);
       updateSend();
     }catch(e){
-      sel.innerHTML = '<option value="">— 拉取失败 —</option>';
+      models = []; fillModelSelects("fail");
       hint("模型列表拉取失败：" + e.message + "（CORS/网络）", true);
     }
   }
+  function updateStart(){ $("btnStart").disabled = !$("modelGateSel").value; }
   function hint(msg, isErr){
     const h = $("keyHint");
     h.textContent = msg || "";
@@ -417,6 +430,8 @@
   $("modelSel").addEventListener("change", () => {
     const v = $("modelSel").value;
     if(!v) return;
+    localStorage.setItem(LS.model, v);
+    $("modelGateSel").value = v;        // 回填 gate 卡片下拉（再回 gate 时保持一致）
     if(turns.length) newSession();      // 切模型即新会话
     updateSend();
   });
@@ -446,10 +461,24 @@
     await refreshModels();
     if(!$("modal").classList.contains("hidden")) $("modal").classList.add("hidden");
   });
-  // key 输入变化 → 提示位清空
-  ["key", "keySet"].forEach(id => $(id).addEventListener("input", () => hint("", false)));
+  // key 输入变化 → 清提示 + 防抖拉模型（贴 key 后 500ms 自动填充卡片/顶栏两个下拉）
+  let fetchT = null;
+  function scheduleKeyFetch(){
+    clearTimeout(fetchT);
+    fetchT = setTimeout(() => { if(keyNow()) refreshModels(); }, 500);
+  }
+  ["key", "keySet"].forEach(id => $(id).addEventListener("input", () => { hint("", false); scheduleKeyFetch(); }));
 
-  // ---- 启动：localStorage 有 key → 直接进对话主界面（?model= 预选） ----
+  function enterChat(){
+    localStorage.setItem(LS.model, $("modelGateSel").value);
+    $("modelSel").value = $("modelGateSel").value;
+    $("gate").classList.add("hidden");
+    $("chat").hidden = false;
+    updateSend();
+    $("composer").focus();
+  }
+
+  // ---- 启动：localStorage 有 key → 拉模型并直接打开对话框（?model= 预选） ----
   (function boot(){
     $("apiBase").value = localStorage.getItem(LS.api) || "";
     $("sys").value = localStorage.getItem(LS.sys) || "";
@@ -459,20 +488,14 @@
       const key = keyNow();
       if(!key){ hint("请先填下游 API Key", true); return; }
       localStorage.setItem(LS.key, key);
-      await refreshModels();
-      if(!$("modelSel").value){ hint("未取到可用 chat 模型（见上方提示）", true); return; }
-      $("gate").classList.add("hidden");
-      $("chat").hidden = false;
-      updateSend();
-      $("composer").focus();
+      if(!$("modelGateSel").value) await refreshModels();   // 尚未拉取/空 → 现场拉
+      if(!$("modelGateSel").value){ hint("未取到可用 chat 模型（见上方提示）", true); return; }
+      enterChat();
     });
     if(keyNow()){
       refreshModels().then(() => {
-        // 有 key：无论模型是否拉成都进主界面（拉成=直接聊；拉不成=顶栏下拉显示失败态，可改 key）
-        $("gate").classList.add("hidden");
-        $("chat").hidden = false;
-        updateSend();
-        $("composer").focus();
+        if($("modelGateSel").value){ enterChat(); }        // 有 key 的老用户：直接开对话框
+        else updateStart();                                 // 拉取失败/无模型 → 停在 key 门看提示
       });
     }
   })();

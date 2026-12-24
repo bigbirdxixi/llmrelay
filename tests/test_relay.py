@@ -7646,6 +7646,7 @@ def test_r222_demo_routes(client):
             "v2.2.6 R222",                      # 交付来源标注
             "/chat/completions",                # OpenAI 兼容端点
             'id="modelSel"',                    # 顶栏模型下拉
+            'id="modelGateSel"',                # gate 卡片模型下拉（贴 key 后直接可下拉选）
             "renderMd(",                        # 内置轻量 Markdown 渲染（零依赖）
             'id="composer"',                   # 底部输入条
             'id="sugs"',                        # 空状态建议气泡
