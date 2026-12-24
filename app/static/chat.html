@@ -183,14 +183,12 @@
   </div>
 </div>
 
-<!-- 设置弹窗：API 基址 / key / 系统提示词 / 排错 -->
+<!-- 设置弹窗：key / 系统提示词 / 排错（API 基址恒自动推导，无手填项） -->
 <div id="modal" class="hidden">
   <div class="sheet">
     <div class="mhead"><b>设置</b><button id="btnClose">✕</button></div>
     <label>下游 API Key</label>
     <input type="password" id="keySet" autocomplete="off" placeholder="更换 key">
-    <label>API 基址（留空 = 按本页地址自动推导 /v1，支持 base_path）</label>
-    <input type="text" id="apiBase" placeholder="自动">
     <label>系统提示词（可选，存浏览器 localStorage，随每轮请求携带）</label>
     <textarea id="sys" rows="2" placeholder="例如：你是简洁的助手，用中文回答"></textarea>
     <div class="mrow"><button id="btnApply">刷新模型并应用</button><span class="mhint hidden" id="applyHint">已应用</span></div>
@@ -212,18 +210,18 @@
   /* v2.2.6 R222 改版：key 门 + 现代 chat 主界面；配置收进 ⚙ 弹窗；事件日志整块撤掉，
      每轮信息降级为助手消息下的小字（耗时 · tokens · finish）。零依赖不变。 */
   const $ = id => document.getElementById(id);
-  const LS = { key: "chatkey", api: "chatapi", sys: "chatsys", model: "chatmodel" };
+  const LS = { key: "chatkey", sys: "chatsys", model: "chatmodel" };
 
-  function defaultApiBase(){
-    // 本页由 GET /demo/chat serve（base_path 下为 /llmrelay/demo/chat）——去页尾、留前缀，拼 /v1
+  // API 基址只从本页地址推导（本页恒由 relay 在 /demo/chat serve，URL 自带 base_path，推导恒正确）——
+  // 无手动覆盖输入框（R222 修订：⚙ 弹窗「API 基址」行已删，恒按系统设置自动配置，免手填错）
+  function apiBase(){
     const prefix = location.pathname.replace(/\/demo\/chat\/?$/, "/");
     return location.origin + prefix + "v1";
   }
-  function apiBase(){ return $("apiBase").value.trim() || defaultApiBase(); }
   function keyNow(){ return ($("keySet").value || $("key").value).trim(); }
   function syncKeyInputs(v){ $("key").value = v; $("keySet").value = v; }
   function echoBase(){
-    $("baseEcho").textContent = $("apiBase").value.trim() ? apiBase() : "按本页地址自动推导";
+    $("baseEcho").textContent = apiBase();   // 回显实际生效的基址（含 origin + base_path，自动推导）
   }
 
   // ---- 轻量 Markdown（零依赖内置：围栏代码/行内代码/加粗/标题/列表/链接） ----
@@ -286,7 +284,7 @@
       const r = await fetch(apiBase() + "/models", { headers: { "Authorization": "Bea" + "rer " + key } });
       if(!r.ok){
         models = []; fillModelSelects("fail");
-        hint(r.status === 401 ? "key 无效或无权限（401）" : "模型列表拉取失败（HTTP " + r.status + "，检查 API 基址/key）", true);
+        hint(r.status === 401 ? "key 无效或无权限（401）" : "模型列表拉取失败（HTTP " + r.status + "，检查 key 或网络）", true);
         return;
       }
       const j = await r.json();
@@ -451,7 +449,6 @@
   $("btnClose").addEventListener("click", () => $("modal").classList.add("hidden"));
   $("modal").addEventListener("click", e => { if(e.target.id === "modal") $("modal").classList.add("hidden"); });
   $("btnApply").addEventListener("click", async () => {
-    localStorage.setItem(LS.api, $("apiBase").value.trim());
     localStorage.setItem(LS.sys, $("sys").value);
     syncKeyInputs(keyNow());
     if(keyNow()) localStorage.setItem(LS.key, keyNow());
@@ -480,7 +477,7 @@
 
   // ---- 启动：localStorage 有 key → 拉模型并直接打开对话框（?model= 预选） ----
   (function boot(){
-    $("apiBase").value = localStorage.getItem(LS.api) || "";
+    localStorage.removeItem("chatapi");        // R222 修订：基址不再支持手填覆盖，清掉旧版遗留的覆盖值
     $("sys").value = localStorage.getItem(LS.sys) || "";
     syncKeyInputs(localStorage.getItem(LS.key) || "");
     echoBase();
