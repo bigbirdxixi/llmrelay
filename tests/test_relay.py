@@ -7481,7 +7481,8 @@ def test_r217_live_client():
         "p.inlineData",                                         # 模型下行音频回播
         "playPcm(",                                             # 播放入口
         "realtimeInput",                                        # 上行容器
-        'id="wsBase"',                                          # WS 基址输入框
+        'id="wsEcho"',                                          # R222 改版：WS 基址手填框删（autoWsBase 自动推导 + gate 卡回显）
+        "autoWsBase()",
     ):
         assert anchor in html, f"app/static/live.html 缺 R217/R219 锚点 {anchor!r}"
 
@@ -7555,7 +7556,9 @@ def test_r218_live_summary_kpi(client, hdr):
                  latency_ms=9000, cost=9.0)                  # 非 live：不入 KPI
     after = client.get("/api/overview", headers=hdr).json()["live"]
     assert after["turns"] - before["turns"] == 2, (before, after)      # 只 +2 条 live 成功
-    assert after["seconds"] - before["seconds"] == 4.0, (before, after)  # +4.0s（1500+2500）
+    assert abs((after["seconds"] - before["seconds"]) - 4.0) < 1e-6, (before, after)  # +4.0s（1500+2500）；
+    # 前序 R213 live 测试的行带墙钟时延（before.seconds 每次跑不同）→ 浮点精确相等会 flake，
+    # 用与同测 cost 断言同款的 1e-6 容差
     assert abs((after["cost"] - before["cost"]) - 3.0) < 1e-6, (before, after)  # +¥3.0
 
     # 前端锚点：概览 KPI 网格有「实时语音」tile（读 ov.live，缺省兜底）
@@ -7640,6 +7643,19 @@ def test_r222_demo_routes(client):
         r = client.get("/demo/live")
         assert r.status_code == 200 and "text/html" in r.headers.get("content-type", ""), r.text[:200]
         assert "v2.2.5 R217" in r.text
+        # live.html R222 改版（与 chat 客户端同规格：key 门卡片 + 语音主界面 + ⚙ 弹窗；
+        # WS 基址手填框删——autoWsBase 自动推导 + gate 卡 wsEcho 回显）
+        for anchor in (
+            "v2.2.6 R222 同规格",           # 改版来源标注
+            'id="modelGateSel"',            # gate 卡片模型下拉（贴 key 后直接可下拉选）
+            'id="btnToggle"',              # 大圆语音键（开始/结束会话）
+            'id="modelSel"',               # 顶栏模型下拉
+            'id="btnGearG"',               # gate 卡 ⚙ 入口
+            "autoWsBase()",                # WS 基址自动推导（手填框已删）
+            'id="log"',                    # 帧日志收进 ⚙「开发者」折叠项
+        ):
+            assert anchor in r.text, f"live.html 缺 R222 改版锚点 {anchor!r}"
+        assert 'id="wsBase"' not in r.text, "live.html WS 基址手填框应已删除（R222 改版）"
         r = client.get("/demo/chat")
         assert r.status_code == 200 and "text/html" in r.headers.get("content-type", ""), r.text[:200]
         for anchor in (
