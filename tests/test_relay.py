@@ -7620,6 +7620,14 @@ def test_r222_demo_switch():
     assert config.parse_demo_env(None) == set()                     # None 当空
     # 测试环境未注入 RELAY_DEMO → 模块级缺省 = 空集（全关）
     assert config.DEMO_ENABLED == set()
+    # 部署侧透传（2026-12-24 生产诊断补锚点：compose 不整注 .env，environment 块缺
+    # RELAY_DEMO 透传行 → 容器收不到变量、开关恒关，.env 里配了也无效）
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    text = (root / "docker-compose.yaml").read_text(encoding="utf-8")
+    assert "RELAY_DEMO: ${RELAY_DEMO:-}" in text, "docker-compose.yaml 缺 RELAY_DEMO 透传行"
+    env = (root / ".env.example").read_text(encoding="utf-8")
+    assert "RELAY_DEMO" in env, ".env.example 缺 RELAY_DEMO 说明行"
 
 
 def test_r222_demo_routes(client):

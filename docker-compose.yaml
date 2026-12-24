@@ -49,6 +49,12 @@ services:
       # 注意：设了环境变量后，控制台里的该项会被锁定（不生效），以环境变量为准。
       RELAY_BASE_PATH: ${RELAY_BASE_PATH:-}
 
+      # ---- demo 参考客户端页开关（v2.2.6 R222，缺省全关）----
+      # .env 设 RELAY_DEMO=live,chat（逗号子集 live,chat,image,video）则开启对应页，
+      # 缺省/空 = 全关（/demo/<name> 404「已关闭」、控制台 Demo 入口隐藏）；改后需重启。
+      # 注意：compose 不整注 .env，本行（environment 透传）缺了容器就收不到该变量。
+      RELAY_DEMO: ${RELAY_DEMO:-}
+
 
       # ---- 直接对外 HTTPS（不挂反代时才用；挂反代时留空）----
       # RELAY_SSL_CERTFILE: /app/config/certs/fullchain.pem
