@@ -152,3 +152,20 @@ def parse_demo_env(raw: "str | None") -> set:
 DEMO_ENABLED: set = parse_demo_env(os.getenv("RELAY_DEMO", ""))
 
 
+# Demo 页注册表（v2.2.6 R222，R223 从 main.py 挪到 config：纯静态元数据，
+# live/main/tests 都要用（live WS 租户门禁需知「已发布」判定），避免环引）。
+# name -> (页面文件, 显示名)；image/video 为预留位（页面未发布，文件 None）——
+# .env 开关已就位，后续版本落页面后把 None 改成文件名即可。
+DEMO_PAGES: dict[str, tuple] = {
+    "live": ("live.html", "Live 语音"),
+    "chat": ("chat.html", "Chat 对话"),
+    "image": (None, "Image 图像"),
+    "video": (None, "Video 视频"),
+}
+
+
+def demo_available() -> "list[str]":
+    """当前可开 demo 页 = 全局开关 RELAY_DEMO ∩ 已发布页（v2.2.6 R223：租户勾选的上限）。"""
+    return [n for n, (f, _l) in DEMO_PAGES.items() if f is not None and n in DEMO_ENABLED]
+
+

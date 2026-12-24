@@ -35,6 +35,7 @@ from websockets.asyncio.client import connect as ws_connect
 from websockets.exceptions import ConnectionClosed
 
 from . import pricing as P
+from . import config
 
 log = logging.getLogger("relay")
 
@@ -154,6 +155,17 @@ async def handle(websocket, state) -> None:
     reg = reg.get(user["id"]) if reg else None
     if reg is None:
         await websocket.close(code=4401, reason="auth: 该账号无可用的租户注册表")
+        return
+
+    # 1b) demo 页租户门禁（v2.2.6 R223）：租户未勾选 live demo 页（或全局开关未含 live）
+    # → 拒连（/v1/demo-access 页面门禁的服务端兜底，防绕过页面 JS 直连 WS；只限 demo 访问面，
+    # 勾选仅约束 demo 页 UI，下方模型绑定/余额门禁与真实 API 语义不受影响）
+    if "live" not in config.demo_available() or "live" not in (reg.demo_pages or []):
+        await _deny_ws(
+            websocket, state, user, (websocket.query_params.get("model") or "").strip() or "live", "live", 4403,
+            "该租户未开启 Live demo 页（生效 = 全局开关 RELAY_DEMO ∩ 租户在控制台「设置 → Demo 页」的勾选；"
+            "账号所有者勾选开启、且 relay 管理员 .env 的 RELAY_DEMO 含 live 后热生效）。",
+            "demo_disabled")
         return
 
     # 2) 模型路由（?model= 必填：聚合名或平台模型；?platform= 可选前缀强制路由）

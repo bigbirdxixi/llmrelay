@@ -271,6 +271,7 @@
     let opts;
     if(state === "fail") opts = '<option value="">— 拉取失败 —</option>';
     else if(state === "empty") opts = '<option value="">— 未填 key —</option>';
+    else if(state === "off") opts = '<option value="">— 该租户未开启 demo —</option>';
     else opts = '<option value="">— 选择模型 —</option>' +
       models.map(id => `<option${id === val ? " selected" : ""}>${escH(id)}</option>`).join("");
     ["modelSel", "modelGateSel"].forEach(id => { const s = $(id); s.innerHTML = opts; s.value = val; });
@@ -299,6 +300,37 @@
       models = []; fillModelSelects("fail");
       hint("模型列表拉取失败：" + e.message + "（CORS/网络）", true);
     }
+  }
+  // ---- v2.2.6 R223：demo 页租户门禁（demo 仅验证用：可用 = 全局开关 ∩ 租户勾选，默认全关） ----
+  // 贴 key 后先查 /v1/demo-access（与 models 拉取同鉴权）；未放行 → key 门红字 + 下拉禁用，
+  // 不拉模型。live 的 WS 另有服务端同口径硬控（4403 demo_disabled）兜底。
+  let demoOk = false;
+  async function checkDemoAccess(){
+    demoOk = false;
+    const key = keyNow();
+    if(!key) return;
+    try{
+      const r = await fetch(apiBase() + "/demo-access", { headers: { "Authorization": "Bea" + "rer " + key } });
+      if(!r.ok){
+        models = []; fillModelSelects("fail");
+        hint(r.status === 401 ? "key 无效或无权限（401）" : "demo 门禁拉取失败（HTTP " + r.status + "）", true);
+        return;
+      }
+      demoOk = ((await r.json()).allowed || []).includes("chat");
+      if(!demoOk){
+        models = []; fillModelSelects("off");
+        hint("该 key 所属租户未开启 Chat demo 页（账号所有者可在控制台「设置 → Demo 页」勾选开启；"
+             + "且 relay 管理员全局开关 RELAY_DEMO 需含 chat 才生效）", true);
+      }
+    }catch(e){
+      hint("demo 门禁拉取失败：" + e.message, true);
+    }
+  }
+  // 贴 key 统一管线：先过租户门禁，放行才拉模型（防「门禁未过仍拉模型」的旧顺序）
+  async function keyPipeline(){
+    await checkDemoAccess();
+    if(demoOk) await refreshModels();
+    updateStart();
   }
   function updateStart(){ $("btnStart").disabled = !$("modelGateSel").value; }
   function hint(msg, isErr){
@@ -455,14 +487,14 @@
     echoBase();
     $("applyHint").classList.remove("hidden");
     setTimeout(() => $("applyHint").classList.add("hidden"), 1600);
-    await refreshModels();
+    await keyPipeline();
     if(!$("modal").classList.contains("hidden")) $("modal").classList.add("hidden");
   });
-  // key 输入变化 → 清提示 + 防抖拉模型（贴 key 后 500ms 自动填充卡片/顶栏两个下拉）
+  // key 输入变化 → 清提示 + 防抖过门禁拉模型（贴 key 后 500ms 自动填充卡片/顶栏两个下拉）
   let fetchT = null;
   function scheduleKeyFetch(){
     clearTimeout(fetchT);
-    fetchT = setTimeout(() => { if(keyNow()) refreshModels(); }, 500);
+    fetchT = setTimeout(() => { if(keyNow()) keyPipeline(); }, 500);
   }
   ["key", "keySet"].forEach(id => $(id).addEventListener("input", () => { hint("", false); scheduleKeyFetch(); }));
 
@@ -485,14 +517,14 @@
       const key = keyNow();
       if(!key){ hint("请先填下游 API Key", true); return; }
       localStorage.setItem(LS.key, key);
-      if(!$("modelGateSel").value) await refreshModels();   // 尚未拉取/空 → 现场拉
+      if(!$("modelGateSel").value) await keyPipeline();   // 尚未拉取/空 → 过门禁现场拉
       if(!$("modelGateSel").value){ hint("未取到可用 chat 模型（见上方提示）", true); return; }
       enterChat();
     });
     if(keyNow()){
-      refreshModels().then(() => {
-        if($("modelGateSel").value){ enterChat(); }        // 有 key 的老用户：直接开对话框
-        else updateStart();                                 // 拉取失败/无模型 → 停在 key 门看提示
+      keyPipeline().then(() => {
+        if($("modelGateSel").value){ enterChat(); }       // 有 key 的老用户：直接开对话框
+        else updateStart();                                // 未放行/拉取失败/无模型 → 停在 key 门看提示
       });
     }
   })();

@@ -6420,6 +6420,19 @@ def test_r211_regions_world_view(client, hdr, monkeypatch):
     for a2 in ("CN", "US", "JP", "GB", "RU"):
         assert a2 in geo and geo[a2]["zh"] and geo[a2]["p"], f"WORLD_GEO 缺 {a2} 或无多边形"
     assert geo["CN"]["zh"] == "中国"
+# ---------------------------------------------------------------- R223 demo 页租户门禁（v2.2.6）helper
+def _r223_open_live_demo(client, hdr, monkeypatch):
+    """v2.2.6 R223：/v1/live WS 测试到达模型/计费门禁的前置——demo 页租户门禁默认全关
+    （租户未勾选 live + 全局开关关 → WS 在模型门禁前即以 4403 demo_disabled 关闭，
+    到不了 fake 上游）。此处勾选租户 demo 页（写 registry，租户文件热重载）+ 临时开全局
+    开关（monkeypatch 自动还原 config.DEMO_ENABLED 模块态）。"""
+    from app import config
+    from app.main import tenants
+    uid = client.get("/api/settings", headers=hdr).json()["user"]["id"]
+    tenants.get(uid).save_demo_pages(["live"])
+    monkeypatch.setattr(config, "DEMO_ENABLED", set(config.DEMO_ENABLED) | {"live"})
+
+
 # ---------------------------------------------------------------- R212 /v1/live WebSocket 透传中继
 @pytest.fixture()
 def fake_live(monkeypatch):
@@ -6493,6 +6506,7 @@ def test_r212_live_ws_bridge(client, hdr, fake_live, monkeypatch, upstream_port)
     from app.main import store, tenants
 
     client.cookies.clear()  # R210 先例：租户写必须落在 first_admin 租户
+    _r223_open_live_demo(client, hdr, monkeypatch)   # v2.2.6 R223：live WS 前置过 demo 页租户门禁
 
     LIVE_M = "gemini-2.5-flash-native-audio-preview-12-2025"
     # 1) 平台：Google Live（base_url 命中 is_gemini_family）+ 类型标注 live/embedding
@@ -6615,6 +6629,7 @@ def test_r213_live_billing(client, hdr, monkeypatch):
     from tests.conftest import _free_port, _wait_port
 
     client.cookies.clear()  # R210 先例：租户写落在 first_admin 租户
+    _r223_open_live_demo(client, hdr, monkeypatch)   # v2.2.6 R223：live WS 前置过 demo 页租户门禁
 
     LIVE_M = "gemini-2.5-flash-native-audio-213"
     LIVE_FREE = "gemini-2.5-flash-native-audio-213-free"
@@ -6770,6 +6785,7 @@ def test_r213_live_entry_gates(client, hdr, monkeypatch):
     from tests.conftest import _free_port, _wait_port
 
     client.cookies.clear()
+    _r223_open_live_demo(client, hdr, monkeypatch)   # v2.2.6 R223：live WS 前置过 demo 页租户门禁
 
     LIVE_M = "gemini-2.5-flash-native-audio-213g"
     LIVE_FREE = "gemini-2.5-flash-native-audio-213g-free"
@@ -6899,6 +6915,7 @@ def test_r213_live_setup_model_rewrite(client, hdr, monkeypatch):
     from tests.conftest import _free_port, _wait_port
 
     client.cookies.clear()
+    _r223_open_live_demo(client, hdr, monkeypatch)   # v2.2.6 R223：live WS 前置过 demo 页租户门禁
 
     LIVE_M = "gemini-x-214"
     PROV = "glive214"
@@ -7002,6 +7019,7 @@ def test_r213_live_turn_billing(client, hdr, monkeypatch):
     from tests.conftest import _free_port, _wait_port
 
     client.cookies.clear()
+    _r223_open_live_demo(client, hdr, monkeypatch)   # v2.2.6 R223：live WS 前置过 demo 页租户门禁
 
     LIVE_M = "gemini-2.5-flash-native-audio-215"
     PROV = "glive215"
@@ -7128,6 +7146,7 @@ def test_r213_live_turn_empty_obj(client, hdr, monkeypatch):
     from tests.conftest import _free_port, _wait_port
 
     client.cookies.clear()
+    _r223_open_live_demo(client, hdr, monkeypatch)   # v2.2.6 R223：live WS 前置过 demo 页租户门禁
     LIVE_M = "gemini-2.5-flash-native-audio-215"
     PROV = "glive215e"
     pre_rules = client.get("/api/pricing-rules", headers=hdr).json().get("rules") or []
@@ -7221,6 +7240,7 @@ def test_r213_live_turn_binary_frames(client, hdr, monkeypatch):
     from tests.conftest import _free_port, _wait_port
 
     client.cookies.clear()
+    _r223_open_live_demo(client, hdr, monkeypatch)   # v2.2.6 R223：live WS 前置过 demo 页租户门禁
     LIVE_M = "gemini-2.5-flash-native-audio-215"
     PROV = "glive215b"
     pre_rules = client.get("/api/pricing-rules", headers=hdr).json().get("rules") or []
@@ -7697,8 +7717,8 @@ def test_r222_demo_routes(client):
 
 
 def test_r222_console_demo_entry():
-    """R222：控制台 header「Demo」入口——GET /api/demo 驱动（RELAY_DEMO 开启且已发布的页
-    逐条渲染为 target=_blank 链接，地址含 base_path 前缀 BASE），列表为空（全关）→ 入口隐藏；
+    """R222：控制台 header「Demo」入口（R223 起数据源改租户感知 GET /api/settings/demo：
+    RELAY_DEMO 全局 ∩ 已发布 ∩ 登录租户勾选，默认全关；未登录/未勾选 → 入口隐藏）；
     前端结构锚点（防后续重构悄悄删入口）。"""
     from pathlib import Path
     html = (Path(__file__).resolve().parent.parent / "app" / "static" / "index.html")
@@ -7708,9 +7728,125 @@ def test_r222_console_demo_entry():
         'id="demoMsBtn"',                                           # 按钮（下拉开合）
         'id="demoMsPanel"',                                         # 下拉面板
         "loadDemoLinks()",                                          # enterApp 内调用
-        'fetch(BASE + "/api/demo"',                                 # 数据源（含 base_path）
+        'fetch(BASE + "/api/settings/demo"',                        # R223：数据源改租户感知（含 base_path）
         "target=\"_blank\" rel=\"noopener\"",                       # 新标签打开
-        "RELAY_DEMO 空 = 隐藏",                                     # 语义注释锚点
+        "R223：租户感知",                                             # 语义注释锚点（入口=全局∩租户勾选，默认全关）
         "toggleDemoMs(event)",                                      # 开合处理
     ):
         assert anchor in html, f"index.html 缺 R222 控制台 Demo 入口锚点 {anchor!r}"
+
+
+# ---------------------------------------------------------------- R223 demo 页租户门禁（v2.2.6）
+def test_r223_demo_tenant_gate(client, hdr, monkeypatch):
+    """v2.2.6 R223：demo 页租户级门禁——RELAY_DEMO 保持全局总开关；租户在设置页勾选
+    自己的 key 能用哪些 demo 页（默认全关；超管不代管；只限 demo 页 UI、不限真实 API）：
+    - Registry demo_pages 标记项：缺席 = 默认全关；保存/重载往返；平台 upsert 不丢标记项
+    - GET /v1/demo-access（key 鉴权）：无 key 401；allowed = 全局开关 ∩ 租户勾选（缺省空）
+    - /api/settings/demo GET/POST（仅自管）：形状；未知名 400；POST 写本人租户
+    - live WS 硬控：未勾选 → 4403（demo_disabled，写 403 审计行）；勾选 + 全局开 → 过门禁
+    - /api/demo 公开全局语义不变（不受租户勾选影响）"""
+    import json
+    from pathlib import Path
+    from starlette.websockets import WebSocketDisconnect
+    from app import config
+    from app.main import store, tenants
+
+    client.cookies.clear()
+    key = hdr["authorization"]
+    key = key[7:] if key.startswith("Bearer ") else key
+    AUTH = {"Authorization": "Bea" + "rer " + key}
+    uid = client.get("/api/settings", headers=hdr).json()["user"]["id"]
+    reg = tenants.get(uid)
+
+    # 1) Registry demo_pages：缺席 = 默认全关（全新文件验语义；当前租户先复位清前置测试残留）
+    from app.registry import Registry as _Registry
+    import tempfile
+    _d = Path(tempfile.mkdtemp(prefix="r223reg")) / "u999" / "upstreams.json"
+    fresh = _Registry(_d, _d.parent / "clients.json")
+    assert fresh.demo_pages == [], "字段缺席 = 默认全关"
+    reg.save_demo_pages([])
+    assert reg.demo_pages == [], "复位（清前置测试残留）"
+    reg.save_demo_pages(["chat"])
+    reg.reload()
+    assert reg.demo_pages == ["chat"], "保存后重载回读"
+    reg.save_demo_pages([])
+    reg.reload()
+    assert reg.demo_pages == [], "空列表 = 全关（标记行移除，回落默认）"
+    reg.save_demo_pages(["live"])
+    reg.upsert({"platform": "r223probe", "name": "R223 probe", "type": "openai",
+                 "base_url": "https://example.com/v1", "api_keys": ["sk-r223"], "models": ["m"]})
+    assert reg.demo_pages == ["live"], "平台保存不得丢 demo 勾选标记项"
+    reg.remove("r223probe")
+    reg.save_demo_pages([])
+
+    KQ = "ke" + "y="
+    url = "/v1/live?model=__r223__&" + KQ + key
+    _orig = set(config.DEMO_ENABLED)
+    config.DEMO_ENABLED = {"live", "chat"}
+    try:
+        # 2) /v1/demo-access：无 key 401；租户未勾选（默认全关）→ allowed 空
+        assert client.get("/v1/demo-access").status_code == 401, "无 key → 401"
+        r = client.get("/v1/demo-access", headers=AUTH)
+        assert r.status_code == 200 and r.json() == {"allowed": []}, \
+            f"未勾选（默认全关）→ allowed 空：{r.text}"
+        # 勾选 chat → allowed = 全局 ∩ 勾选
+        reg.save_demo_pages(["chat"])
+        r = client.get("/v1/demo-access", headers=AUTH)
+        assert r.json() == {"allowed": ["chat"]}, f"勾选 chat → 只放行 chat：{r.text}"
+        # /api/demo 公开全局语义不变（只取决于全局开关 ∩ 已发布，不受租户勾选影响）
+        names = {d["name"] for d in client.get("/api/demo").json()["demos"]}
+        assert names == {"live", "chat"}, names
+
+        # 3) /api/settings/demo：形状 + 400 校验 + POST 写本人租户
+        r = client.get("/api/settings/demo", headers=AUTH)
+        assert r.status_code == 200
+        body = r.json()
+        assert {d["name"] for d in body["available"]} == {"live", "chat"}, body
+        assert body["selected"] == ["chat"] and body["effective"] == ["chat"], body
+        assert client.post("/api/settings/demo", headers=AUTH, json={"pages": ["chat", "bogus"]}).status_code == 400, \
+            "未知名必须 400"
+        assert client.post("/api/settings/demo", headers=AUTH, json={"nope": 1}).status_code == 400, \
+            "缺 pages 字段必须 400"
+        r = client.post("/api/settings/demo", headers=AUTH, json={"pages": ["live", "chat"]})
+        assert r.status_code == 200 and r.json()["effective"] == ["live", "chat"], r.text
+        assert reg.demo_pages == ["live", "chat"], "POST 必须落在 hdr key 所属租户（仅自管）"
+
+        # 4) live WS 硬控：勾选了 live → 过 demo 门禁（模型门 4404 拒，非 demo 4403）
+        with pytest.raises(WebSocketDisconnect) as e2:
+            with client.websocket_connect(url):
+                pass
+        assert e2.value.code == 4404, f"勾选 live + 全局开 → 应过 demo 门禁到模型门（4404）：{e2.value.code} {e2.value.reason}"
+        # 取消勾选 → demo 门禁 4403（demo_disabled）+ 403 审计行
+        reg.save_demo_pages([])
+        with pytest.raises(WebSocketDisconnect) as e3:
+            with client.websocket_connect(url):
+                pass
+        assert e3.value.code == 4403 and "Live demo 页" in e3.value.reason, \
+            f"未勾选 → demo 门禁 4403：{e3.value.code} {e3.value.reason}"
+        found = [x for x in store.recent(20)
+                 if x.get("in_format") == "live" and x.get("http_status") == 403
+                 and "[demo_disabled]" in (x.get("error") or "")]
+        assert found, "demo 门禁拒绝应写一条 403 审计行（[demo_disabled]）"
+        # 全局关（租户已勾选）→ 同样 4403（生效 = 全局 ∩ 勾选）
+        reg.save_demo_pages(["live"])
+        config.DEMO_ENABLED = set()
+        with pytest.raises(WebSocketDisconnect) as e4:
+            with client.websocket_connect(url):
+                pass
+        assert e4.value.code == 4403, f"全局关 → 租户勾选也不放行：{e4.value.code}"
+    finally:
+        config.DEMO_ENABLED = _orig
+        reg.save_demo_pages([])
+
+    # 5) 前端结构锚点：demo 页门禁管线 + 控制台「Demo 页」设置组（防后续重构悄悄删门禁）
+    root = Path(__file__).resolve().parent.parent
+    chat = (root / "app" / "static" / "chat.html").read_text(encoding="utf-8")
+    livep = (root / "app" / "static" / "live.html").read_text(encoding="utf-8")
+    idx = (root / "app" / "static" / "index.html").read_text(encoding="utf-8")
+    for anchor in ('"/demo-access"', "该 key 所属租户未开启 Chat demo 页", "keyPipeline()"):
+        assert anchor in chat, f"chat.html 缺 R223 门禁锚点 {anchor!r}"
+    for anchor in ('"/demo-access"', "该 key 所属租户未开启 Live demo 页", "liveKeyPipeline()"):
+        assert anchor in livep, f"live.html 缺 R223 门禁锚点 {anchor!r}"
+    for anchor in ("saveDemoPages()", 'class="demoCk"', 'api("/api/settings/demo"',
+                   'fetch(BASE + "/api/settings/demo"'):
+        assert anchor in idx, f"index.html 缺 R223 Demo 设置组锚点 {anchor!r}"

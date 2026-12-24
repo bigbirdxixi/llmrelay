@@ -544,7 +544,7 @@ async function enterApp(){
   $("#login").style.display = "none";
   $("#app").style.display = "block";
   await buildTenantPicker();
-  loadDemoLinks();   // v2.2.6 R222：demo 参考客户端入口（公开 GET /api/demo；RELAY_DEMO 空 = 隐藏）
+  loadDemoLinks();   // v2.2.6 R222：demo 参考客户端入口；R223：租户感知（RELAY_DEMO 全局 ∩ 租户勾选，默认全关；未登录/未勾选 = 隐藏）
   await refreshAll();
 }
 /* 账号多选器：默认「只看我的数据」；可勾多个账号一起看（汇总、带账号归属、只读） */
@@ -641,20 +641,24 @@ document.addEventListener("click", e => {
   if(p && p.style.display !== "none" && !e.target.closest("#tenantMs")) p.style.display = "none";
 });
 
-/* v2.2.6 R222：Demo 参考客户端入口——数据源 GET /api/demo（RELAY_DEMO 开启且页面已发布的
-   demo 页，公开只读）；列表为空（RELAY_DEMO 缺省/空 = 全部关闭）→ 入口隐藏。
-   链接新标签打开（target=_blank），地址 = BASE + /demo/<name>（含 base_path 前缀）。 */
+/* v2.2.6 R222：Demo 参考客户端入口；v2.2.6 R223 起数据源改 GET /api/settings/demo（租户感知：
+   全局开关 RELAY_DEMO ∩ 已发布 ∩ 登录租户勾选，默认全关）——未登录/未勾选/全局关 → 入口隐藏
+   （demo 本来就只经 key 门可达，无 key 看不到入口无损失）。链接新标签打开（target=_blank），
+   地址 = BASE + /demo/<name>（含 base_path 前缀）。公开 GET /api/demo（全局视角）保留供状态查询。 */
 async function loadDemoLinks(){
   try{
-    const r = await fetch(BASE + "/api/demo", {credentials: "same-origin"});
-    if(!r.ok) return;
-    const list = ((await r.json()).demos) || [];
-    if(!list.length) return;                      // 全部关闭 → 入口隐藏
+    const r = await fetch(BASE + "/api/settings/demo", {credentials: "same-origin"});
+    if(!r.ok) return;                      // 未登录（401）→ 入口隐藏
+    const d = await r.json();
+    const eff = d.effective || [];
+    if(!eff.length) return;               // 全局关或未勾选 → 入口隐藏
+    const labels = {};
+    (d.available || []).forEach(a => { labels[a.name] = a.label; });
     $("#demoMs").style.display = "";
-    $("#demoMsPanel").innerHTML = list.map(d =>
-      `<a href="${BASE + d.url}" target="_blank" rel="noopener"
+    $("#demoMsPanel").innerHTML = eff.map(n =>
+      `<a href="${BASE + "/demo/" + n}" target="_blank" rel="noopener"
          style="display:block;padding:7px 9px;color:var(--fg,#e6e9f0);text-decoration:none;font-size:13px;border-radius:6px"
-         onmouseover="this.style.background='rgba(79,140,255,.14)'" onmouseout="this.style.background=''">${esc(d.label)}<span class="dim" style="float:right;font-size:12px">${esc(d.url)}</span></a>`
+         onmouseover="this.style.background='rgba(79,140,255,.14)'" onmouseout="this.style.background=''">${esc(labels[n] || n)}<span class="dim" style="float:right;font-size:12px">/demo/${n}</span></a>`
     ).join("");
   }catch(e){}                                     // 拉取失败 → 入口保持隐藏，不挡控制台
 }
@@ -3298,6 +3302,9 @@ async function renderSettings(){
   const box = $("#tab-settings");
   const s = await api("/api/settings");
   S.settings = s;   // key 弹窗（新建/改绑定）复用这份数据（model_name_options 等）
+  /* v2.2.6 R223：demo 页勾选（仅自管，各租户管自己；管理员不代管） */
+  let demo = { available: [], selected: [], effective: [] };
+  try{ demo = await api("/api/settings/demo"); }catch(e){}
   const ro = !!s.viewing_user;   // 管理员切到租户视角：key 清单只读
   const agg = s.keys_scope === "all";   // 管理员汇总/多选视角：清单跨全部账号，别人的行只读
   const base = location.origin + BASE;
@@ -3432,6 +3439,27 @@ async function renderSettings(){
         <button class="btn sm" onclick="testMail()">测试</button>
       </div>
     </div>`;
+  /* v2.2.6 R223：demo 页勾选（仅自管；available = 全局开关∩已发布的上限，未勾选 = 该租户关闭；
+     只约束 demo 页 UI，不限真实 API 调用；管理员不代管） */
+  const demoPanel = `
+    <div class="panel">
+      <h2>Demo 页 <small>你的 key 能打开哪些 demo 参考客户端页（默认全关；勾选开启）</small>
+        <span style="flex:1"></span>
+        ${demo.available.length ? '<button class="btn sm primary" onclick="saveDemoPages()">保存 Demo 页</button>' : ""}
+      </h2>
+      ${demo.available.length
+        ? demo.available.map(d =>
+            `<label style="display:flex;gap:8px;align-items:center;font-size:13px;margin:4px 0">
+              <input type="checkbox" class="demoCk" data-n="${esc(d.name)}" ${demo.selected.includes(d.name) ? "checked" : ""}>
+              ${esc(d.label)} demo 页 <span class="mono dim" style="font-size:11px">/demo/${esc(d.name)}</span>
+            </label>`).join("")
+        : '<div class="empty">relay 管理员没有开启任何 demo 页（全局开关 RELAY_DEMO 全关），没有可勾选项。</div>'}
+      <div class="dim" style="font-size:12px;margin-top:8px;line-height:1.8">
+        生效 = 全局开关 RELAY_DEMO ∩ 你的勾选（<b>默认全关</b>：未勾选的页对该租户关闭；保存后租户热重载 ≤5s 生效，免重启）。<br>
+        勾选只约束「demo 页前端 UI」（Chat / Live 参考客户端的 key 门与 live 语音会话），<b>不限</b>你的 key 对 /v1/* 的真实 API 调用。<br>
+        此设置仅自管：管理员不能代你勾选；你只能在 relay 管理员全局开启的范围内收窄，不能超出。
+      </div>
+    </div>`;
   box.innerHTML = `
     <div class="panel">
       <h2>${ro ? "API Key · " + esc(s.viewing_user.email) + " <small>只读（管理员视角）</small>"
@@ -3501,6 +3529,8 @@ async function renderSettings(){
 
     ${pricingPanel}
 
+    ${demoPanel}
+
     <div class="panel">
       <h2>修改密码</h2>
       <div class="row" style="margin-bottom:10px">
@@ -3549,6 +3579,16 @@ async function saveRetention(){
   try{
     const r = await api("/api/settings/log-retention", { method: "POST", body: { days: v } });
     toast("已保存：请求日志保留 " + (r.log_retention_days ? r.log_retention_days + " 天" : "永久") + "（立即生效）", "ok");
+  }catch(e){ toast("保存失败：" + e.message, "err"); }
+}
+
+/* v2.2.6 R223：保存本租户勾选的 demo 页（仅自管）；保存后同步刷新 header「Demo」入口（租户感知） */
+async function saveDemoPages(){
+  const pages = Array.from(document.querySelectorAll(".demoCk:checked")).map(c => c.dataset.n);
+  try{
+    const r = await api("/api/settings/demo", { method: "POST", body: { pages } });
+    toast("已保存 demo 页：" + (r.effective.length ? r.effective.join("、") : "全部关闭") + "（生效）", "ok");
+    loadDemoLinks();
   }catch(e){ toast("保存失败：" + e.message, "err"); }
 }
 

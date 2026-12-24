@@ -902,6 +902,23 @@ async def list_models(request: Request):
     return JSONResponse(content={"object": "list", "data": data})
 
 
+@app.get("/v1/demo-access", include_in_schema=False)
+async def demo_access(request: Request):
+    """v2.2.6 R223：demo 页租户门禁（key 鉴权，与 /v1/models 同体例）。
+
+    回该 key 所属租户当前可用的 demo 页 = 全局开关 RELAY_DEMO ∩ 已发布页 ∩ 租户勾选
+    （设置页「Demo 页」自管；默认全关 = 未勾选即空列表）。demo 参考客户端的 key 门
+    先调本端点决定放行/拦截；live 的 WS 另有服务端同口径硬控（/v1/live 握手 4403）。
+    语义边界：只限「demo 页前端 UI」访问面，不限该 key 的真实 API 调用（/v1/* 照常）。"""
+    user, reason = authenticate(request)
+    if reason:
+        return _auth_error("openai", reason, bearer_token(request), str(request.url.path), request)
+    reg = tenants.get(user["id"])
+    checked = set(reg.demo_pages) if reg is not None else set()
+    allowed = [n for n in config.demo_available() if n in checked]
+    return {"allowed": allowed}
+
+
 @app.get("/v1/models/{model_id:path}")
 async def get_model(model_id: str, request: Request):
     user, reason = authenticate(request)
@@ -943,14 +960,10 @@ async def index():
     return PlainTextResponse("llm-relay 已启动，但 app/static/index.html 缺失。", status_code=500)
 
 
-# Demo 参考客户端页注册表（v2.2.6 R222）：name -> (页面文件, 展示名)。
-# image/video 为预留位（页面未发布，文件 None）——.env 开关已就位，后续版本落页面后在此补文件名即可。
-DEMO_PAGES = {
-    "live": ("live.html", "Live 语音"),
-    "chat": ("chat.html", "Chat 对话"),
-    "image": (None, "Image 图像"),
-    "video": (None, "Video 视频"),
-}
+# Demo 参考客户端页注册表（v2.2.6 R222；R223 挪至 config.DEMO_PAGES——live/main/tests 共用，
+# 避免环引）：name -> (页面文件, 显示名)。image/video 为预留位（页面未发布，文件 None）——
+# .env 开关已就位，后续版本落页面后在 config.DEMO_PAGES 补文件名即可。
+DEMO_PAGES = config.DEMO_PAGES
 
 
 @app.get("/demo/{name}", include_in_schema=False)

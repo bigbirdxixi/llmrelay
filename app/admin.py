@@ -1535,6 +1535,47 @@ async def set_log_retention(request: Request, _: None = Depends(auth)):
     return {"ok": True, "log_retention_days": n}
 
 
+@router.get("/settings/demo")
+async def get_demo_settings(request: Request, _: None = Depends(auth)):
+    """v2.2.6 R223：本租户 demo 页勾选（仅自管，管理员不代管——恒读写账号本人租户，
+    管理员 ?tenant= 视角不作用于本设置）。available = 全局开关 RELAY_DEMO ∩ 已发布页
+    （勾选上限，超出不可选）；selected = 当前勾选（缺席 = 默认全关）；
+    effective = available ∩ selected（实际可用的 demo 页）。"""
+    user = _user(request)
+    reg = request.app.state.registry.get(user["id"])
+    checked = list(reg.demo_pages) if reg is not None else []
+    available = [
+        {"name": n, "label": label}
+        for n, (page_file, label) in config.DEMO_PAGES.items()
+        if page_file is not None and n in config.DEMO_ENABLED
+    ]
+    effective = [d["name"] for d in available if d["name"] in set(checked)]
+    return {"available": available, "selected": checked, "effective": effective,
+            "note": "未勾选的 demo 页对该租户全部关闭（默认全关）；勾选仅约束 demo 页 UI，不限真实 API 调用"}
+
+
+@router.post("/settings/demo")
+async def set_demo_settings(request: Request, _: None = Depends(auth)):
+    """v2.2.6 R223：保存本租户勾选的 demo 页（全量覆盖；空列表 = 全关）。
+    仅自管：管理员也写自己租户（不代管）；未知名 → 400。保存经租户 registry 热重载，≤5s 生效。"""
+    user = _user(request)
+    body = await request.json() if await request.body() else {}
+    raw = body.get("pages")
+    if not isinstance(raw, list):
+        raise HTTPException(400, "pages 必须是列表（demo 页名；空列表 = 全部关闭）")
+    pages = [str(p).strip() for p in raw if str(p).strip()]
+    bad = [p for p in pages if p not in config.DEMO_ALL_NAMES]
+    if bad:
+        raise HTTPException(400, f"未知 demo 页名 {bad}（可用：{list(config.DEMO_ALL_NAMES)}）")
+    reg = request.app.state.registry.get(user["id"])
+    if reg is None:
+        raise HTTPException(404, "该账号无可用的租户注册表")
+    reg.save_demo_pages(list(dict.fromkeys(pages)))
+    checked = set(reg.demo_pages)
+    effective = [n for n in config.demo_available() if n in checked]
+    return {"ok": True, "selected": reg.demo_pages, "effective": effective}
+
+
 @router.post("/settings/base-path")
 async def set_base_path(request: Request, _: None = Depends(auth)):
     """设置反向代理子路径，例如 /llmrelay（空 = 挂在根目录）。立即生效，无需重启。仅管理员。"""

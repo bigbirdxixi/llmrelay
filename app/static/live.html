@@ -282,6 +282,7 @@
     let opts;
     if (state === "fail") opts = '<option value="">— 拉取失败 —</option>';
     else if (state === "empty") opts = '<option value="">— 未填 key —</option>';
+    else if (state === "off") opts = '<option value="">— 该租户未开启 demo —</option>';
     else opts = '<option value="">— 选择 live 模型（' + (liveModels.length ? "" : "0") + "）—</option>" +
       liveModels.map((o) => "<option" + (o === val ? " selected" : "") + ">" + o + "</option>").join("");
     ["modelSel", "modelGateSel"].forEach((id) => { const s = $(id); s.innerHTML = opts; s.value = val; });
@@ -311,6 +312,37 @@
       hint("模型列表拉取失败：" + e.message + "（CORS/网络）", true);
     }
   }
+  // ---- v2.2.6 R223：demo 页租户门禁（可用 = 全局开关 ∩ 租户勾选，默认全关；
+  // 服务端 WS 握手另有同口径硬控 4403 demo_disabled 兜底，防绕过页面直连） ----
+  let demoOk = false;
+  async function checkLiveDemoAccess(){
+    demoOk = false;
+    const key = keyNow();
+    if(!key) return;
+    try{
+      const apiBase = location.pathname.replace(/\/demo\/live$/, "") + "/v1";
+      const r = await fetch(apiBase + "/demo-access", { headers: { "Authorization": "Bea" + "rer " + key } });
+      if(!r.ok){
+        liveModels = []; fillLiveSelects("fail");
+        hint(r.status === 401 ? "key 无效或无权限（401）" : "demo 门禁拉取失败（HTTP " + r.status + "）", true);
+        return;
+      }
+      demoOk = ((await r.json()).allowed || []).includes("live");
+      if(!demoOk){
+        liveModels = []; fillLiveSelects("off");
+        hint("该 key 所属租户未开启 Live demo 页（账号所有者可在控制台「设置 → Demo 页」勾选开启；"
+             + "且 relay 管理员全局开关 RELAY_DEMO 需含 live 才生效）", true);
+      }
+    }catch(e){
+      hint("demo 门禁拉取失败：" + e.message, true);
+    }
+  }
+  // 贴 key 统一管线：先过租户门禁，放行才拉模型
+  async function liveKeyPipeline(){
+    await checkLiveDemoAccess();
+    if(demoOk) await refreshLiveModels();
+    updateStart();
+  }
   function updateStart() { $("btnStart").disabled = !$("modelGateSel").value; }
   $("modelSel").addEventListener("change", () => {
     const v = $("modelSel").value;
@@ -320,14 +352,14 @@
       setLiveHint("已切模型，点 🎙 用新模型开始", false);
     }
   });
-  // 贴 key 后 500ms 防抖自动拉模型（卡片/顶栏双下拉一起填充）
+  // 贴 key 后 500ms 防抖过门禁拉模型（卡片/顶栏双下拉一起填充）
   let fetchT = null;
   function scheduleKeyFetch() {
     clearTimeout(fetchT);
-    fetchT = setTimeout(() => { if (keyNow()) refreshLiveModels(); }, 500);
+    fetchT = setTimeout(() => { if (keyNow()) liveKeyPipeline(); }, 500);
   }
   ["key", "keySet"].forEach((id) => $(id).addEventListener("input", () => { hint("", false); scheduleKeyFetch(); }));
-  if (keyNow()) refreshLiveModels();
+  if (keyNow()) liveKeyPipeline();
 
   // ---------- 会话参数（⚙ 弹窗内，即时生效） ----------
   let prebufSec = Math.min(5, Math.max(0, parseFloat(localStorage.getItem(LS.prebuf)) || 0.5));
@@ -730,11 +762,11 @@
     if (!playCtx) { try { playCtx = new AudioContext({ sampleRate: 48000 }); } catch (e) {} }
     if (playCtx && playCtx.state === "suspended") playCtx.resume().catch(() => {});
   }
-  $("btnStart").addEventListener("click", () => {
+  $("btnStart").addEventListener("click", async () => {
     const key = keyNow();
     if (!key) { hint("请先填下游 API Key", true); return; }
     localStorage.setItem(LS.key, key);
-    if (!$("modelGateSel").value) { refreshLiveModels(); }
+    if (!$("modelGateSel").value) { await liveKeyPipeline(); }   // v2.2.6 R223：先过租户门禁再拉模型
     if (!$("modelSel").value) { hint("未取到可用 live 模型（见上方提示）", true); return; }
     enterMain();
     unlockAudioCtx();
@@ -788,9 +820,9 @@
   (function boot() {
     echoWs();
     if (keyNow()) {
-      refreshLiveModels().then(() => {
+      liveKeyPipeline().then(() => {
         if ($("modelSel").value) { enterMain(); setLiveHint("已就绪，点 🎙 开始说话", false); }
-        else updateStart();   // 拉取失败/无模型 → 停在 key 门看提示
+        else updateStart();   // 未放行/拉取失败/无模型 → 停在 key 门看提示
       });
     }
     log("就绪。填 key → 选模型 → 点开始（或老用户直接进主界面点 🎙）→ 允许麦克风 → 说话。", "info");

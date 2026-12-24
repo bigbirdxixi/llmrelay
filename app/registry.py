@@ -148,6 +148,9 @@ class Registry:
         # 价格规则（v2.1.2 R181）：{规则名: {价格字段}}，文件里以 {"_kind":"pricing_rules"}
         # 标记项存放（租户隔离，同 pricing 标记行同目录）；计费绑定在各平台 extra.model_pricing_rule
         self.pricing_rules: dict[str, dict] = {}
+        # demo 页勾选（v2.2.6 R223）：该租户勾选开启的 demo 页名列表（默认全关：
+        # 字段缺席/空列表 = 全部 demo 页不可用）；文件里以 {"_kind":"demo_pages"} 标记项存放
+        self.demo_pages: list[str] = []
         self.reload()
 
     # ---------- 加载 / 热重载 ----------
@@ -207,6 +210,16 @@ class Registry:
                         log.warning("租户文件 %s 的价格规则解析失败，按未配置处理: %s",
                                     self.upstreams_file.name, e)
             self.pricing_rules = pricing_rules
+            # demo 页勾选标记项（v2.2.6 R223）：坏条目按未勾选处理并告警（同 pricing 体例）
+            demo_pages: list[str] = []
+            for mk in [x for x in raw if isinstance(x, dict) and x.get("_kind") == "demo_pages"]:
+                if isinstance(mk.get("demo_pages"), list):
+                    try:
+                        demo_pages = [str(p) for p in mk["demo_pages"] if isinstance(p, str)]
+                    except (TypeError, ValueError) as e:
+                        log.warning("租户文件 %s 的 demo 页勾选解析失败，按未勾选处理: %s",
+                                    self.upstreams_file.name, e)
+            self.demo_pages = demo_pages
             # v2.1.2 R181：旧按模型价格表已废弃——首次遇到「有旧表且无规则」自动一次性迁移
             # （条目键 → 规则名，resolve 出 (平台, 上游模型) → extra.model_pricing_rule 绑定），
             # 迁移后旧表标记行删除、写回磁盘，之后热加载不再触发
@@ -443,6 +456,22 @@ class Registry:
         with self._lock:
             self.pricing_rules = {n: dict(v) for n, v in (rules or {}).items()}
         self._persist_pricing_rules()
+
+    # ---------- demo 页勾选（v2.2.6 R223：_kind=demo_pages 标记项，体例同 pricing_rules） ----------
+    def _persist_demo_pages(self) -> None:
+        with self._lock:
+            base = [x for x in self._raw
+                   if not (isinstance(x, dict) and x.get("_kind") == "demo_pages")]
+            if self.demo_pages:
+                base.append({"_kind": "demo_pages", "demo_pages": self.demo_pages})
+            self._write(base)
+
+    def save_demo_pages(self, pages: list[str]) -> None:
+        """全量覆盖保存该租户勾选的 demo 页名列表（v2.2.6 R223；空列表 = 全关，
+        标记行随之移除，回落到「默认全关」语义）。"""
+        with self._lock:
+            self.demo_pages = [str(p).strip() for p in (pages or []) if str(p).strip()]
+        self._persist_demo_pages()
 
     def pricing_rules_info(self) -> list[dict]:
         """GET /api/pricing-rules 用：按规则名排序的列表（5 字段全量回显，零值也带）。"""
