@@ -1,350 +1,481 @@
 <!DOCTYPE html>
 <!--
-  llmrelay Chat 参考客户端（v2.2.6 R222）
-  官方交付的 /v1/chat/completions 参考客户端：多轮对话 + SSE 流式回复，
-  模型从本租户 /v1/models 下拉自动拉取（chat 型：未标 model_kind 或 kind=normal）。
-  零依赖：纯浏览器（fetch + ReadableStream），无 npm/无框架。
+  llmrelay Chat 参考客户端（v2.2.6 R222，2026-12-24 改版为现代 chat 形态）
+  官方交付的 /v1/chat/completions 参考客户端：多轮对话 + SSE 流式回复。
+  模型从本租户 /v1/models 自动拉取（chat 型：未标 model_kind 或 kind=normal，与 R220 同源）。
+  零依赖：纯浏览器（fetch + ReadableStream + 内置轻量 Markdown 渲染），无 npm/无框架。
   起法：GET /demo/chat（base_path 下为 /llmrelay/demo/chat）；API 基址从本页地址自动推导。
-  key 不进页面 URL（页面可分享不泄 key），随 Authorization 头请求，记 localStorage。
+  key 不进页面 URL（页面可分享不泄 key），存浏览器 localStorage，随 Authorization 头传。
 -->
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>llmrelay · Chat 参考客户端</title>
+<title>llmrelay · Chat</title>
 <style>
-  :root {
-    --bg: #0f1115; --panel: #181c24; --border: #2a3040;
-    --fg: #e6e9f0; --muted: #8b93a7; --accent: #4f8cff;
-    --ok: #3ddc84; --warn: #ffb454; --err: #ff5c7a;
-    --mono: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+  :root{
+    --bg:#0f1115; --panel:#181c24; --panel2:#0d1016; --border:#2a3040;
+    --fg:#e6e9f0; --muted:#8b93a7; --accent:#4f8cff;
+    --ok:#3ddc84; --warn:#ffb454; --err:#ff5c7a;
+    --mono:"Cascadia Code","JetBrains Mono",Consolas,monospace;
   }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0; background: var(--bg); color: var(--fg);
-    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
-    display: flex; justify-content: center; padding: 24px 12px;
-  }
-  .card { width: 100%; max-width: 760px; }
-  h1 { font-size: 20px; margin: 0 0 4px; }
-  .sub { color: var(--muted); font-size: 13px; margin-bottom: 18px; line-height: 1.6; }
-  .panel {
-    background: var(--panel); border: 1px solid var(--border);
-    border-radius: 12px; padding: 16px; margin-bottom: 14px;
-  }
-  .row { display: flex; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
-  .row:last-child { margin-bottom: 0; }
-  label { font-size: 12px; color: var(--muted); display: block; margin-bottom: 4px; }
-  input[type=text], input[type=password], textarea, select {
-    flex: 1; min-width: 160px; background: #0d1016; color: var(--fg);
-    border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px;
-    font-size: 13px; font-family: var(--mono); outline: none;
-  }
-  input:focus, textarea:focus, select:focus { border-color: var(--accent); }
-  .field { flex: 1; min-width: 160px; }
-  textarea { resize: vertical; min-height: 52px; font-family: "Segoe UI", system-ui, sans-serif; }
-  select { flex: 1; }
-  button {
-    background: var(--accent); color: #fff; border: 0; border-radius: 8px;
-    padding: 10px 18px; font-size: 14px; cursor: pointer; font-weight: 600;
-  }
-  button:hover { filter: brightness(1.1); }
-  button:disabled { opacity: .45; cursor: not-allowed; }
-  button.stop { background: #3a4256; }
-  button.sm { padding: 8px 12px; font-size: 13px; }
-  .statusline { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-  .chip {
-    font-size: 12px; font-family: var(--mono); padding: 4px 10px;
-    border-radius: 999px; border: 1px solid var(--border); color: var(--muted);
-  }
-  .chip.on { color: var(--ok); border-color: var(--ok); }
-  .chip.err { color: var(--err); border-color: var(--err); }
-  .chip.busy { color: var(--warn); border-color: var(--warn); animation: pulse 1.2s infinite; }
-  @keyframes pulse { 50% { opacity: .5; } }
-  .msgs {
-    background: #0d1016; border: 1px solid var(--border); border-radius: 8px;
-    height: 380px; overflow-y: auto; padding: 12px; margin-bottom: 10px;
-  }
-  .msg {
-    max-width: 88%; padding: 10px 12px; border-radius: 10px; margin-bottom: 8px;
-    white-space: pre-wrap; word-break: break-word; font-size: 14px; line-height: 1.55;
-  }
-  .msg .who { display: block; font-size: 11px; color: var(--muted); margin-bottom: 4px; font-family: var(--mono); }
-  .msg.user { background: #1d2c47; margin-left: auto; }
-  .msg.assistant { background: var(--panel); border: 1px solid var(--border); }
-  .inputline { display: flex; gap: 8px; }
-  .inputline textarea { flex: 1; min-height: 44px; }
-  .log {
-    background: #0d1016; border: 1px solid var(--border); border-radius: 8px;
-    font-family: var(--mono); font-size: 12px; color: var(--muted);
-    padding: 10px; height: 120px; overflow-y: auto; white-space: pre-wrap; word-break: break-all;
-  }
-  .log .good { color: var(--ok); }
-  .log .bad { color: var(--err); }
-  .log .info { color: var(--fg); }
-  .hint { font-size: 12px; color: var(--muted); margin-top: 10px; line-height: 1.6; }
-  .hint b { color: var(--fg); }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0;background:var(--bg);color:var(--fg);
+       font-family:"Segoe UI",system-ui,-apple-system,sans-serif}
+  button{font-family:inherit}
+
+  /* ---------- ① key 门（未进入对话） ---------- */
+  #gate{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:20px;overflow:auto}
+  .gcard{position:relative;width:440px;max-width:100%;background:var(--panel);border:1px solid var(--border);
+         border-radius:16px;padding:26px 24px 22px;box-shadow:0 18px 60px rgba(0,0,0,.5)}
+  .gbrand{font-size:20px;font-weight:700;letter-spacing:.2px}
+  .gbrand span{color:var(--accent)}
+  .gsub{color:var(--muted);font-size:12.5px;margin:6px 0 18px;line-height:1.6}
+  .gcard label,.sheet label{display:block;font-size:12px;color:var(--muted);margin:12px 0 5px}
+  .gcard input[type=password],.gcard input[type=text],.gcard select,.sheet input,.sheet textarea{
+    width:100%;background:var(--panel2);color:var(--fg);border:1px solid var(--border);border-radius:9px;
+    padding:10px 12px;font-size:13.5px;font-family:var(--mono);outline:none}
+  .gcard select,.sheet select{font-family:inherit}
+  .gcard input:focus,.gcard select:focus,.sheet input:focus,.sheet textarea:focus{border-color:var(--accent)}
+  .ghint{font-size:12px;color:var(--muted);margin-top:6px;min-height:15px}
+  .ghint.err{color:var(--err)}
+  .ghint.ok{color:var(--ok)}
+  #btnStart{width:100%;margin-top:16px;background:var(--accent);color:#fff;border:0;border-radius:9px;
+            padding:11px;font-size:14px;font-weight:600;cursor:pointer}
+  #btnStart:hover{filter:brightness(1.1)}
+  #btnStart:disabled{opacity:.4;cursor:not-allowed}
+  .gfoot{display:flex;align-items:center;justify-content:space-between;margin-top:14px;font-size:11.5px;color:var(--muted)}
+  .gfoot b{color:var(--fg);font-weight:600;font-family:var(--mono)}
+  .gearbtn{position:absolute;top:14px;right:14px;width:30px;height:30px;border-radius:8px;border:1px solid var(--border);
+           background:transparent;color:var(--muted);font-size:15px;cursor:pointer}
+  .gearbtn:hover{color:var(--fg);border-color:var(--accent)}
+
+  /* ---------- ② 对话主界面 ---------- */
+  #chat[hidden]{display:none}
+  #chat{display:flex;flex-direction:column;height:100vh;height:100dvh}
+  .topbar{display:flex;align-items:center;justify-content:space-between;gap:10px;height:50px;padding:0 14px;
+          border-bottom:1px solid var(--border);background:var(--panel);flex:none}
+  .tb-l{display:flex;align-items:center;gap:10px;min-width:0}
+  .tb-brand{font-weight:700;font-size:14px;letter-spacing:.2px}
+  .tb-brand span{color:var(--accent)}
+  #modelSel{max-width:300px;min-width:120px;background:var(--panel2);color:var(--fg);border:1px solid var(--border);
+            border-radius:8px;padding:5px 8px;font-size:12.5px;outline:none}
+  #modelSel:focus{border-color:var(--accent)}
+  .tb-r{display:flex;gap:6px;flex:none}
+  .tbtn{background:transparent;border:1px solid var(--border);color:var(--muted);border-radius:8px;
+        padding:5px 11px;font-size:12.5px;cursor:pointer}
+  .tbtn:hover{color:var(--fg);border-color:var(--accent)}
+  .tbtn.icon{width:30px;padding:5px 0;text-align:center}
+  .scroll{flex:1;overflow-y:auto}
+  .col{max-width:720px;margin:0 auto;padding:22px 16px 10px}
+
+  /* 空状态：问候 + 建议气泡 */
+  #empty{margin-top:16vh;text-align:center}
+  #empty .greet{font-size:22px;font-weight:700}
+  #empty .gsub2{color:var(--muted);font-size:13px;margin:8px 0 18px}
+  .chips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+  .chips button{background:var(--panel);border:1px solid var(--border);color:var(--fg);border-radius:999px;
+                padding:8px 15px;font-size:13px;cursor:pointer}
+  .chips button:hover{border-color:var(--accent);color:var(--accent)}
+
+  /* 消息 */
+  .msg{max-width:100%;border-radius:14px;margin-bottom:12px;font-size:14.5px;line-height:1.6;
+       white-space:pre-wrap;word-break:break-word}
+  .msg.user{background:rgba(79,140,255,.14);border:1px solid rgba(79,140,255,.35);padding:10px 14px}
+  .msg.assistant{border:1px solid transparent}
+  .msg.assistant .mbody{padding:2px 4px}
+  .mbody p{margin:0 0 8px}
+  .mbody p:last-child{margin-bottom:0}
+  .mbody ul,.mbody ol{margin:0 0 8px;padding-left:22px}
+  .mbody li{margin:3px 0}
+  .mbody h4{margin:10px 0 6px;font-size:15.5px}
+  .mbody a{color:var(--accent)}
+  .ic{font-family:var(--mono);font-size:.9em;background:var(--panel2);border:1px solid var(--border);
+      padding:1px 5px;border-radius:5px}
+  .cb{background:var(--panel2);border:1px solid var(--border);border-radius:9px;overflow:auto;
+      padding:10px 12px;margin:0 0 10px;white-space:pre;font-family:var(--mono);font-size:12.5px;line-height:1.55}
+  .cb .cbh{font-size:11px;color:var(--muted);margin-bottom:6px}
+  .meta{color:var(--muted);font-size:11.5px;font-family:var(--mono);margin-top:5px;padding:0 4px}
+  .meta .len{color:var(--warn)}
+
+  /* 底部输入条 */
+  .composerwrap{flex:none;padding:10px 16px 14px;max-width:720px;width:100%;margin:0 auto}
+  .composer{display:flex;align-items:flex-end;gap:8px;background:var(--panel);border:1px solid var(--border);
+            border-radius:14px;padding:9px 10px;box-shadow:0 -6px 24px rgba(0,0,0,.25)}
+  .composer:focus-within{border-color:var(--accent)}
+  #composer{flex:1;background:transparent;border:0;outline:0;resize:none;color:var(--fg);
+           font-size:14px;line-height:1.5;padding:4px 4px 2px;max-height:160px;font-family:inherit}
+  #send{width:34px;height:34px;flex:none;border-radius:50%;border:0;background:var(--accent);color:#fff;
+        font-size:17px;cursor:pointer;line-height:1}
+  #send:hover{filter:brightness(1.12)}
+  #send.stop{background:var(--warn)}
+  #send:disabled{opacity:.35;cursor:not-allowed}
+  .cfoot{text-align:center;color:var(--muted);font-size:11px;margin-top:8px}
+
+  /* ---------- 设置弹窗 ---------- */
+  #modal{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;z-index:50}
+  .sheet{width:440px;max-width:calc(100vw - 32px);max-height:86vh;overflow:auto;background:var(--panel);
+         border:1px solid var(--border);border-radius:14px;padding:18px}
+  .mhead{display:flex;justify-content:space-between;align-items:center;font-size:15px;margin-bottom:4px}
+  .mhead button{background:transparent;border:0;color:var(--muted);font-size:15px;cursor:pointer}
+  .mrow{display:flex;align-items:center;gap:10px;margin-top:14px}
+  .mrow button{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:8px 14px;font-size:13px;cursor:pointer}
+  .mrow button:hover{filter:brightness(1.1)}
+  .mhint{font-size:12px;color:var(--ok)}
+  .trouble{margin-top:16px;border-top:1px solid var(--border);padding-top:10px}
+  .trouble summary{cursor:pointer;color:var(--muted);font-size:12.5px}
+  .trouble ul{margin:8px 0 0;padding-left:18px;font-size:12.5px;color:var(--muted);line-height:1.7}
+  .trouble b{color:var(--fg)}
+  .hidden{display:none !important}
 </style>
 </head>
 <body>
-<div class="card">
-  <h1>💬 llmrelay · Chat 对话（/v1/chat/completions 参考客户端）</h1>
-  <div class="sub">多轮对话 + 流式回复：你的消息 → 中转 <code>/v1/chat/completions</code> → 上游（按用量计费）。模型从本租户接入的 chat 模型中下拉选取；key 不进页面 URL，保存在浏览器 localStorage，随请求头传。</div>
 
-  <div class="panel">
-    <div class="row">
-      <div class="field">
-        <label>中转 API 基址（留空 = 按本页地址自动推导 /v1，支持 base_path）</label>
-        <input type="text" id="apiBase" placeholder="自动">
-      </div>
+<!-- ① key 门：进对话前先拿下游 key（key 只存浏览器 localStorage，不进 URL） -->
+<div id="gate">
+  <div class="gcard">
+    <button class="gearbtn" id="btnGearG" title="设置">⚙</button>
+    <div class="gbrand">llmrelay <span>· Chat</span></div>
+    <div class="gsub">多轮对话 + 流式回复 · OpenAI 兼容 /v1/chat/completions（按用量计费）· 模型从本租户接入的 chat 模型中自动拉取</div>
+    <label>下游 API Key</label>
+    <input type="password" id="key" autocomplete="off" placeholder="控制台 → 设置 → 我的 API Key">
+    <div class="ghint" id="keyHint"></div>
+    <div class="gfoot"><span>API 基址：<b id="baseEcho">按本页地址自动推导</b></span></div>
+    <button id="btnStart" disabled>开始对话</button>
+  </div>
+</div>
+
+<!-- ② 对话主界面 -->
+<div id="chat" hidden>
+  <div class="topbar">
+    <div class="tb-l">
+      <span class="tb-brand">llmrelay <span>· Chat</span></span>
+      <select id="modelSel" title="切换模型（切换即新会话）"><option value="">— 选择模型 —</option></select>
     </div>
-    <div class="row">
-      <div class="field">
-        <label>下游 API Key</label>
-        <input type="password" id="key" placeholder="控制台 → 设置 → 我的 API Key">
-      </div>
-      <div class="field" style="max-width:340px">
-        <label>模型（你的 chat 模型）</label>
-        <select id="modelSel">
-          <option value="">— 填 key 后自动拉取 chat 模型 —</option>
-        </select>
-      </div>
-    </div>
-    <div class="row">
-      <div class="field">
-        <label>系统提示词（可选，留在浏览器 localStorage）</label>
-        <textarea id="sys" placeholder="例如：你是简洁的助手，用中文回答"></textarea>
-      </div>
-    </div>
-    <div class="row statusline">
-      <span class="chip" id="chipState">空闲</span>
-      <span class="chip" id="chipToks">本轮 tokens：-</span>
-      <span style="flex:1"></span>
-      <button class="sm stop" id="btnStop" disabled>停止生成</button>
-      <button class="sm stop" id="btnNew">新会话</button>
+    <div class="tb-r">
+      <button class="tbtn" id="btnNew">＋ 新会话</button>
+      <button class="tbtn icon" id="btnGear" title="设置">⚙</button>
     </div>
   </div>
-
-  <div class="panel">
-    <label>对话</label>
-    <div class="msgs" id="msgs"></div>
-    <div class="inputline">
-      <textarea id="input" placeholder="输入消息…（Enter 发送，Shift+Enter 换行）"></textarea>
-      <button id="btnSend">发送</button>
+  <div class="scroll" id="scroller">
+    <div class="col">
+      <div id="empty">
+        <div class="greet">你好，我是 llmrelay Chat</div>
+        <div class="gsub2">想试试什么？</div>
+        <div class="chips" id="sugs">
+          <button data-s="用一句话介绍你自己">用一句话介绍你自己</button>
+          <button data-s="写一段 Python 快排（带注释）">写一段 Python 快排</button>
+          <button data-s="给我 3 条实用的英语学习建议">给我 3 条实用建议</button>
+        </div>
+      </div>
+      <div id="msgs"></div>
     </div>
   </div>
-
-  <div class="panel">
-    <label>事件日志</label>
-    <div class="log" id="log"></div>
-    <div class="hint">
-      <b>排错</b>：401 = key 无效或无权限；404 = 该租户没有此模型（或选了非 chat 模型——live 模型请改用 <code>/demo/live</code>）；
-      400 = 模型类型不匹配/参数错误；5xx/超时 = 上游平台不通（检查该平台代理出口与 key 池健康）。
+  <div class="composerwrap">
+    <div class="composer">
+      <textarea id="composer" rows="1" placeholder="输入消息…（Enter 发送 · Shift+Enter 换行）"></textarea>
+      <button id="send" title="发送" disabled>↑</button>
     </div>
+    <div class="cfoot">key 不进 URL · 按用量计费 · 模型切换即新会话</div>
+  </div>
+</div>
+
+<!-- 设置弹窗：API 基址 / key / 系统提示词 / 排错 -->
+<div id="modal" class="hidden">
+  <div class="sheet">
+    <div class="mhead"><b>设置</b><button id="btnClose">✕</button></div>
+    <label>下游 API Key</label>
+    <input type="password" id="keySet" autocomplete="off" placeholder="更换 key">
+    <label>API 基址（留空 = 按本页地址自动推导 /v1，支持 base_path）</label>
+    <input type="text" id="apiBase" placeholder="自动">
+    <label>系统提示词（可选，存浏览器 localStorage，随每轮请求携带）</label>
+    <textarea id="sys" rows="2" placeholder="例如：你是简洁的助手，用中文回答"></textarea>
+    <div class="mrow"><button id="btnApply">刷新模型并应用</button><span class="mhint hidden" id="applyHint">已应用</span></div>
+    <details class="trouble">
+      <summary>排错</summary>
+      <ul>
+        <li><b>401</b> = key 无效或无权限</li>
+        <li><b>404</b> = 该租户没有此模型（或选了非 chat 模型——live 模型请改用 /demo/live）</li>
+        <li><b>400</b> = 模型类型不匹配 / 参数错误</li>
+        <li><b>5xx / 超时</b> = 上游平台不通（检查该平台代理出口与 key 池健康）</li>
+      </ul>
+    </details>
   </div>
 </div>
 
 <script>
 (() => {
+  "use strict";
+  /* v2.2.6 R222 改版：key 门 + 现代 chat 主界面；配置收进 ⚙ 弹窗；事件日志整块撤掉，
+     每轮信息降级为助手消息下的小字（耗时 · tokens · finish）。零依赖不变。 */
   const $ = id => document.getElementById(id);
-  const logEl = $("log"), chipState = $("chipState"), chipToks = $("chipToks");
-  const msgsEl = $("msgs"), inputEl = $("input"), btnSend = $("btnSend"), btnStop = $("btnStop");
+  const LS = { key: "chatkey", api: "chatapi", sys: "chatsys", model: "chatmodel" };
 
-  function log(cls, text) {
-    const d = document.createElement("div");
-    d.className = cls || "";
-    d.textContent = new Date().toLocaleTimeString() + "  " + text;
-    logEl.appendChild(d);
-    logEl.scrollTop = logEl.scrollHeight;
-  }
-
-  // v2.2.6 R222：中转 API 基址自动推导（本页由 GET /demo/chat serve，base_path 下为 /llmrelay/demo/chat）——
-  // 从本页 pathname 去掉页尾 /demo/chat、保留 base_path 前缀，拼 /v1；与本页同源（http/https 不变）。
-  function defaultApiBase() {
+  function defaultApiBase(){
+    // 本页由 GET /demo/chat serve（base_path 下为 /llmrelay/demo/chat）——去页尾、留前缀，拼 /v1
     const prefix = location.pathname.replace(/\/demo\/chat\/?$/, "/");
     return location.origin + prefix + "v1";
   }
-
-  // key/基址/系统提示词存浏览器 localStorage（key 不进页面 URL，页面可分享不泄 key）
-  $("apiBase").value = localStorage.getItem("chatapi") || "";
-  $("key").value = localStorage.getItem("chatkey") || "";
-  $("sys").value = localStorage.getItem("chatsys") || "";
-  function apiBase() { return $("apiBase").value.trim() || defaultApiBase(); }
-  function apiKey() { return $("key").value.trim(); }
-
-  let models = [], refreshTimer = null;
-  function scheduleRefresh() {
-    clearTimeout(refreshTimer);
-    refreshTimer = setTimeout(refreshModels, 600);
+  function apiBase(){ return $("apiBase").value.trim() || defaultApiBase(); }
+  function keyNow(){ return ($("keySet").value || $("key").value).trim(); }
+  function syncKeyInputs(v){ $("key").value = v; $("keySet").value = v; }
+  function echoBase(){
+    $("baseEcho").textContent = $("apiBase").value.trim() ? apiBase() : "按本页地址自动推导";
   }
-  $("key").addEventListener("input", scheduleRefresh);
-  $("apiBase").addEventListener("change", () => {
-    localStorage.setItem("chatapi", $("apiBase").value.trim());
-    scheduleRefresh();
-  });
-  $("sys").addEventListener("change", () => localStorage.setItem("chatsys", $("sys").value));
 
-  // 模型下拉：填 key 后拉 /v1/models，只留 chat 型（未标 model_kind 或 model_kind === "normal"；
-  // 与 /v1/models 的 model_kind 标注同源：live/image/video/embedding 等显式标注的模型被排除）
-  async function refreshModels() {
-    const sel = $("modelSel"), key = apiKey();
-    if (!key) { sel.innerHTML = '<option value="">— 填 key 后自动拉取 chat 模型 —</option>'; models = []; return; }
-    try {
+  // ---- 轻量 Markdown（零依赖内置：围栏代码/行内代码/加粗/标题/列表/链接） ----
+  function escH(s){ return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+  function inlineMd(t){
+    t = escH(t);
+    t = t.replace(/`([^`]+)`/g, (m, c) => `<code class="ic">${c}</code>`);
+    t = t.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    t = t.replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+    return t;
+  }
+  function renderMd(src){
+    const segs = String(src || "").split("```");
+    let out = "";
+    for(let i = 0; i < segs.length; i++){
+      if(i % 2){ // 围栏代码块（首行可带语言）
+        const lines = segs[i].split("\n");
+        const lang = lines[0].trim();
+        const code = lines.slice(lang ? 1 : 0).join("\n").replace(/\s+$/, "");
+        out += `<pre class="cb">${lang ? `<div class="cbh">${escH(lang)}</div>` : ""}<code>${escH(code)}</code></pre>`;
+      } else { // 普通块：标题 / 列表 / 段落
+        for(const b of segs[i].split(/\n{2,}/)){
+          const bt = b.trim();
+          if(!bt) continue;
+          if(/^#{1,4}\s/.test(bt)) out += `<h4>${inlineMd(bt.replace(/^#{1,4}\s*/, ""))}</h4>`;
+          else if(/^(\s*)([-*]|\d+\.)\s+/.test(bt)){
+            const ordered = /^\s*\d+\.\s+/.test(bt);
+            const items = bt.split("\n")
+              .map(l => l.replace(/^(\s*)([-*]|\d+\.)\s+/, ""))
+              .map(l => `<li>${inlineMd(l)}</li>`).join("");
+            out += (ordered ? "<ol>" : "<ul>") + items + (ordered ? "</ol>" : "</ul>");
+          } else out += `<p>${inlineMd(bt).replace(/\n/g, "<br>")}</p>`;
+        }
+      }
+    }
+    return out;
+  }
+
+  // ---- 模型列表（chat 型：未标 model_kind 或 kind=normal；与 R220 同源） ----
+  let models = [];
+  async function refreshModels(){
+    const sel = $("modelSel"), key = keyNow();
+    sel.innerHTML = '<option value="">拉取中…</option>';
+    if(!key){ sel.innerHTML = '<option value="">— 未填 key —</option>'; return; }
+    try{
       const r = await fetch(apiBase() + "/models", { headers: { "Authorization": "Bea" + "rer " + key } });
-      if (!r.ok) {
-        log("bad", "模型列表拉取失败：HTTP " + r.status + "（检查 API 基址/key）");
-        sel.innerHTML = '<option value="">— 拉取失败 —</option>'; models = [];
+      if(!r.ok){
+        sel.innerHTML = `<option value="">— 拉取失败（HTTP ${r.status}）—</option>`;
+        hint(r.status === 401 ? "key 无效或无权限（401）" : "模型列表拉取失败（HTTP " + r.status + "，检查 API 基址/key）", true);
         return;
       }
       const j = await r.json();
       const seen = new Set();
       models = (j.data || []).filter(m => !m.model_kind || m.model_kind === "normal")
         .map(m => m.id).filter(id => !seen.has(id) && seen.add(id));
-      sel.innerHTML = '<option value="">— 选择 chat 模型 —</option>' +
-        models.map(id => `<option>${id}</option>`).join("");
-      const want = new URLSearchParams(location.search).get("model") || localStorage.getItem("chatmodel") || "";
-      if (models.includes(want)) sel.value = want;
-      log(models.length ? "good" : "info",
-          "拉到 " + models.length + " 个 chat 模型" + (models.length ? "" : "（该租户暂无 chat 型模型？）"));
-    } catch (e) { log("bad", "模型列表拉取失败：" + e.message + "（CORS/网络）"); }
+      sel.innerHTML = '<option value="">— 选择模型 —</option>' +
+        models.map(id => `<option>${escH(id)}</option>`).join("");
+      const want = new URLSearchParams(location.search).get("model") ||
+                   localStorage.getItem(LS.model) || models[0] || "";
+      sel.value = models.includes(want) ? want : (models[0] || "");
+      if(!models.length) hint("该租户暂无 chat 型模型（在控制台先接入一个 chat 模型）", true);
+      else hint(models.length + " 个 chat 模型就绪", false);
+      updateSend();
+    }catch(e){
+      sel.innerHTML = '<option value="">— 拉取失败 —</option>';
+      hint("模型列表拉取失败：" + e.message + "（CORS/网络）", true);
+    }
+  }
+  function hint(msg, isErr){
+    const h = $("keyHint");
+    h.textContent = msg || "";
+    h.className = "ghint" + (isErr ? " err" : " ok");
   }
 
-  // ---- 对话 ----
-  let turns = [];          // {role, content} 多轮记忆（「新会话」清空）
-  let ctrl = null;
-
-  function addMsg(role, text) {
+  // ---- 对话状态 ----
+  let turns = [], ctrl = null, busy = false;
+  function addMsg(role, text){
     const d = document.createElement("div");
     d.className = "msg " + role;
-    const who = document.createElement("span");
-    who.className = "who";
-    who.textContent = role === "user" ? "你" : "助手";
-    const body = document.createElement("span");
-    body.textContent = text || "";
-    d.appendChild(who); d.appendChild(body);
-    msgsEl.appendChild(d);
-    msgsEl.scrollTop = msgsEl.scrollHeight;
-    return body;
+    if(role === "user") d.textContent = text;
+    else{
+      d.innerHTML = '<div class="mbody"></div><div class="meta"></div>';
+    }
+    $("msgs").appendChild(d);
+    scrollBottom();
+    return d;
+  }
+  function scrollBottom(){ const s = $("scroller"); s.scrollTop = s.scrollHeight; }
+  function showEmpty(on){ $("empty").classList.toggle("hidden", !on); }
+  function updateSend(){
+    $("send").disabled = !($("modelSel").value && !busy);
   }
 
-  async function sendMsg() {
-    if (ctrl) return;
-    const text = inputEl.value.trim();
-    if (!text) return;
-    const key = apiKey();
-    if (!key) { log("bad", "请先填下游 API Key"); return; }
+  async function sendMsg(text){
+    if(busy) return;
+    text = (text != null ? text : $("composer").value).trim();
+    if(!text) return;
     const model = $("modelSel").value;
-    if (!model) { log("bad", "请先选模型（填 key 后自动拉取）"); return; }
-    localStorage.setItem("chatmodel", model);
+    if(!model){ hint("请先选模型（右上角下拉，填 key 后自动拉取）", true); return; }
+    localStorage.setItem(LS.model, model);
 
     turns.push({ role: "user", content: text });
     addMsg("user", text);
-    inputEl.value = "";
+    $("composer").value = ""; autosize();
+    showEmpty(false);
 
     const sys = $("sys").value.trim();
     const messages = sys ? [{ role: "system", content: sys }, ...turns] : [...turns];
-
-    chipState.className = "chip busy"; chipState.textContent = "生成中…";
+    busy = true;
     const bubble = addMsg("assistant", "");
-    btnSend.disabled = true; btnStop.disabled = false;
+    const body = bubble.querySelector(".mbody"), meta = bubble.querySelector(".meta");
+    const sendBtn = $("send");
+    sendBtn.textContent = "■"; sendBtn.classList.add("stop"); sendBtn.title = "停止生成"; updateSend();
     ctrl = new AbortController();
     const t0 = Date.now();
     let out = "", usage = null, finish = "";
-    try {
+    try{
       const res = await fetch(apiBase() + "/chat/completions", {
-        method: "POST",
-        signal: ctrl.signal,
-        headers: { "Content-Type": "application/json", "Authorization": "Bea" + "rer " + key },
-        body: JSON.stringify({ model, messages, stream: true,
-                               stream_options: { include_usage: true } }),
+        method: "POST", signal: ctrl.signal,
+        headers: { "Content-Type": "application/json", "Authorization": "Bea" + "rer " + keyNow() },
+        body: JSON.stringify({ model, messages, stream: true, stream_options: { include_usage: true } }),
       });
-
-      if (!res.ok) {
+      if(!res.ok){
         let msg = "HTTP " + res.status;
-        try {
+        try{
           const j = await res.json();
           msg += " · " + ((j.error && (j.error.message || j.error.code)) || JSON.stringify(j));
-        } catch (e) {}
-        chipState.className = "chip err"; chipState.textContent = "失败";
-        log("bad", "请求失败：" + msg);
-        bubble.textContent = "(请求失败：" + msg + ")";
+        }catch(e){}
+        meta.innerHTML = `<span class="len">失败</span> ${escH(msg)}`;
         return;
       }
-
       const reader = res.body.getReader();
       const dec = new TextDecoder();
       let buf = "";
-      while (true) {
+      while(true){
         const { done, value } = await reader.read();
-        if (done) break;
+        if(done) break;
         buf += dec.decode(value, { stream: true });
         let i;
-        while ((i = buf.indexOf("\n")) >= 0) {
+        while((i = buf.indexOf("\n")) >= 0){
           const line = buf.slice(0, i).trim();
           buf = buf.slice(i + 1);
-          if (!line.startsWith("data:")) continue;
+          if(!line.startsWith("data:")) continue;
           const data = line.slice(5).trim();
-          if (!data) continue;
+          if(!data) continue;
           let o;
-          try { o = JSON.parse(data); } catch (e) { log("info", "SSE 解析失败：" + data.slice(0, 100)); continue; }
+          try{ o = JSON.parse(data); }catch(e){ continue; }
           const ch = (o.choices && o.choices[0]) || null;
-          if (ch && ch.delta && ch.delta.content) {
-            out += ch.delta.content;
-            bubble.textContent = out;
-            msgsEl.scrollTop = msgsEl.scrollHeight;
-          }
-          if (ch && ch.finish_reason) finish = ch.finish_reason;
-          if (o.usage) usage = o.usage;
+          if(ch && ch.delta && ch.delta.content){ out += ch.delta.content; body.innerHTML = renderMd(out); scrollBottom(); }
+          if(ch && ch.finish_reason) finish = ch.finish_reason;
+          if(o.usage) usage = o.usage;
         }
       }
       const dt = ((Date.now() - t0) / 1000).toFixed(1);
-      if (usage && usage.total_tokens != null) chipToks.textContent = "本轮 tokens：" + usage.total_tokens;
-      if (out || finish || usage) {
-        if (finish === "length") {
-          chipState.className = "chip on"; chipState.textContent = "截断(length)";
-          log("info", "本轮 " + dt + "s · 上游以 finish=length 截断（调大 max_tokens 或缩短系统提示）");
-        } else {
-          chipState.className = "chip on"; chipState.textContent = "完成";
-          log("good", "本轮 " + dt + "s" + (usage && usage.total_tokens != null ? " · " + usage.total_tokens + " tokens" : "") + (finish ? " · finish=" + finish : ""));
-        }
-        turns.push({ role: "assistant", content: out });
-      } else {
-        chipState.className = "chip err"; chipState.textContent = "无内容";
-        log("bad", "流结束但无内容/usage（上游空回复？）· " + dt + "s");
+      if(usage && usage.total_tokens != null)
+        meta.innerHTML = `${escH(dt)}s · ${usage.total_tokens} tokens · ` +
+          (finish === "length" ? '<span class="len">截断(length)</span>' : escH(finish || "完成"));
+      else if(out) meta.textContent = dt + "s · " + (finish === "length" ? "截断(length)" : "完成");
+      if(out) turns.push({ role: "assistant", content: out });
+    }catch(e){
+      if(e.name === "AbortError"){
+        meta.textContent = "已停止" + (out ? "（保留已生成内容到上下文）" : "");
+        if(out) turns.push({ role: "assistant", content: out });
+      }else{
+        meta.innerHTML = `<span class="len">异常</span> ${escH(e.message || e)}`;
       }
-    } catch (e) {
-      if (e.name === "AbortError") {
-        chipState.className = "chip"; chipState.textContent = "已停止";
-        log("info", "已手动停止" + (out ? "（保留已生成 " + out.length + " 字符到上下文）" : ""));
-        if (out) turns.push({ role: "assistant", content: out });
-      } else {
-        chipState.className = "chip err"; chipState.textContent = "异常";
-        log("bad", "网络/JS 异常：" + (e.message || e));
-      }
-    } finally {
-      btnSend.disabled = false;
-      btnStop.disabled = true;
-      ctrl = null;
+    }finally{
+      busy = false; ctrl = null;
+      sendBtn.textContent = "↑"; sendBtn.classList.remove("stop"); sendBtn.title = "发送";
+      updateSend();
     }
   }
-
-  // ---- 事件绑定与启动 ----
-  btnSend.addEventListener("click", sendMsg);
-  btnStop.addEventListener("click", () => { if (ctrl) ctrl.abort(); });
-  inputEl.addEventListener("keydown", e => {
-    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMsg(); }
-  });
-  $("btnNew").addEventListener("click", () => {
-    if (ctrl) ctrl.abort();
+  function newSession(){
+    if(ctrl) ctrl.abort();
     turns = [];
-    msgsEl.innerHTML = "";
-    chipState.className = "chip"; chipState.textContent = "空闲";
-    chipToks.textContent = "本轮 tokens：-";
-    log("info", "已开启新会话");
-  });
+    $("msgs").innerHTML = "";
+    showEmpty(true);
+    hint("", false);
+  }
 
-  // 启动：localStorage 有 key 直接拉模型列表（?model= 参数预选）
-  refreshModels();
+  // ---- 事件绑定 ----
+  function autosize(){
+    const c = $("composer");
+    c.style.height = "auto";
+    c.style.height = Math.min(c.scrollHeight, 160) + "px";
+  }
+  $("composer").addEventListener("input", autosize);
+  $("composer").addEventListener("keydown", e => {
+    if(e.key === "Enter" && !e.shiftKey){ e.preventDefault(); if(!busy) sendMsg(); }
+  });
+  $("send").addEventListener("click", () => { if(busy){ if(ctrl) ctrl.abort(); } else sendMsg(); });
+  $("btnNew").addEventListener("click", newSession);
+  $("modelSel").addEventListener("change", () => {
+    const v = $("modelSel").value;
+    if(!v) return;
+    if(turns.length) newSession();      // 切模型即新会话
+    updateSend();
+  });
+  $("sugs").addEventListener("click", e => {
+    const b = e.target.closest("button[data-s]");
+    if(!b) return;
+    $("composer").value = b.dataset.s;
+    sendMsg(b.dataset.s);
+  });
+  // 设置弹窗
+  function openModal(){
+    syncKeyInputs(keyNow());
+    $("modal").classList.remove("hidden");
+  }
+  $("btnGear").addEventListener("click", openModal);
+  $("btnGearG").addEventListener("click", openModal);
+  $("btnClose").addEventListener("click", () => $("modal").classList.add("hidden"));
+  $("modal").addEventListener("click", e => { if(e.target.id === "modal") $("modal").classList.add("hidden"); });
+  $("btnApply").addEventListener("click", async () => {
+    localStorage.setItem(LS.api, $("apiBase").value.trim());
+    localStorage.setItem(LS.sys, $("sys").value);
+    syncKeyInputs(keyNow());
+    if(keyNow()) localStorage.setItem(LS.key, keyNow());
+    echoBase();
+    $("applyHint").classList.remove("hidden");
+    setTimeout(() => $("applyHint").classList.add("hidden"), 1600);
+    await refreshModels();
+    if(!$("modal").classList.contains("hidden")) $("modal").classList.add("hidden");
+  });
+  // key 输入变化 → 提示位清空
+  ["key", "keySet"].forEach(id => $(id).addEventListener("input", () => hint("", false)));
+
+  // ---- 启动：localStorage 有 key → 直接进对话主界面（?model= 预选） ----
+  (function boot(){
+    $("apiBase").value = localStorage.getItem(LS.api) || "";
+    $("sys").value = localStorage.getItem(LS.sys) || "";
+    syncKeyInputs(localStorage.getItem(LS.key) || "");
+    echoBase();
+    $("btnStart").addEventListener("click", async () => {
+      const key = keyNow();
+      if(!key){ hint("请先填下游 API Key", true); return; }
+      localStorage.setItem(LS.key, key);
+      await refreshModels();
+      if(!$("modelSel").value){ hint("未取到可用 chat 模型（见上方提示）", true); return; }
+      $("gate").classList.add("hidden");
+      $("chat").hidden = false;
+      updateSend();
+      $("composer").focus();
+    });
+    if(keyNow()){
+      refreshModels().then(() => {
+        // 有 key：无论模型是否拉成都进主界面（拉成=直接聊；拉不成=顶栏下拉显示失败态，可改 key）
+        $("gate").classList.add("hidden");
+        $("chat").hidden = false;
+        updateSend();
+        $("composer").focus();
+      });
+    }
+  })();
 })();
 </script>
 </body>

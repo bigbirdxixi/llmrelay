@@ -7642,7 +7642,16 @@ def test_r222_demo_routes(client):
         assert "v2.2.5 R217" in r.text
         r = client.get("/demo/chat")
         assert r.status_code == 200 and "text/html" in r.headers.get("content-type", ""), r.text[:200]
-        for anchor in ("v2.2.6 R222", "/chat/completions", 'id="modelSel"'):
+        for anchor in (
+            "v2.2.6 R222",                      # 交付来源标注
+            "/chat/completions",                # OpenAI 兼容端点
+            'id="modelSel"',                    # 顶栏模型下拉
+            "renderMd(",                        # 内置轻量 Markdown 渲染（零依赖）
+            'id="composer"',                   # 底部输入条
+            'id="sugs"',                        # 空状态建议气泡
+            'id="btnStart"',                    # key 门「开始对话」
+            'class="chips"',                    # 气泡容器
+        ):
             assert anchor in r.text, f"chat.html 缺 R222 锚点 {anchor!r}"
         assert client.get("/demo/image").status_code == 404          # 预留位仍「未发布」
         assert client.get("/demo/bogus").status_code == 404          # 未知名
