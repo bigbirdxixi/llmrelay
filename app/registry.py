@@ -27,6 +27,16 @@ CD_EXP_CAP = 600          # P0：指数退避封顶 10min
 RELEASE_STREAK = 2        # P0：冷却中的 key 需连续成功 N 次才彻底解冷（防「一限流就抖」）
 
 
+def _agg_weight_at(weights: list, i: int) -> int:
+    """R229：取聚合条目第 i 个权重——缺位/坏值回 1，封顶 MAX_KEY_SLOTS。
+    next_aggregate / aggregate_info / prune_stale 共用，保证各面收口口径一致。"""
+    try:
+        w = int(weights[i]) if i < len(weights) else 1
+    except (TypeError, ValueError):
+        w = 1
+    return max(1, min(w, MAX_KEY_SLOTS))
+
+
 class Upstream(BaseModel):
     platform: str  # 唯一 id，客户端可用 "platform/model" 前缀强制路由
     name: str = ""
@@ -142,6 +152,8 @@ class Registry:
         self.aggregates: dict[str, list[str]] = {}
         self._agg_rr: dict[str, int] = {}
         self._agg_cd: dict[tuple[str, str], float] = {}
+        # v2.2.8 R229：聚合条目权重（与 aggregates[name] 条目下标对齐，缺位=1=纯轮换；镜像 key_weights）
+        self._agg_weights: dict[str, list[int]] = {}
         # 模型费用配置（v2.1.0 R153）：{客户端模型名: {价格字段}}，
         # 文件里以 {"_kind":"pricing"} 标记项存放（与聚合标记项同构，热加载/原子保存复用同一套）
         self.pricing: dict[str, dict] = {}
@@ -185,11 +197,26 @@ class Registry:
                 ups.append(Upstream.model_validate(x))
             self.upstreams = ups
             aggs = {}
+            agg_weights: dict[str, list[int]] = {}
             for mk in marker:
                 if isinstance(mk.get("aggregates"), dict):
-                    aggs.update({str(k): [str(e) for e in v]
-                                 for k, v in mk["aggregates"].items() if isinstance(v, list)})
+                    for k, v in mk["aggregates"].items():
+                        if not isinstance(v, list):
+                            continue
+                        aggs[str(k)] = [str(e) for e in v]
+                        # R229：读权重并收口（缺位补 1、坏值回 1、封顶 MAX_KEY_SLOTS）
+                        wsrc = mk.get("agg_weights") or {}
+                        wlist = wsrc.get(str(k), []) if isinstance(wsrc, dict) else []
+                        ws: list[int] = []
+                        for i in range(len(aggs[str(k)])):
+                            try:
+                                wi = int(wlist[i]) if i < len(wlist) else 1
+                            except (TypeError, ValueError):
+                                wi = 1
+                            ws.append(max(1, min(wi, MAX_KEY_SLOTS)))
+                        agg_weights[str(k)] = ws
             self.aggregates = aggs
+            self._agg_weights = agg_weights
             # 费用配置标记项（v2.1.0 R153）：坏条目不整体炸掉热加载，按无费用处理并告警
             pricing: dict[str, dict] = {}
             for mk in pricemark:
@@ -331,12 +358,28 @@ class Registry:
             base = [x for x in self._raw
                    if not (isinstance(x, dict) and x.get("_kind") == "aggregates")]
             if self.aggregates:
-                base.append({"_kind": "aggregates", "aggregates": self.aggregates})
+                item = {"_kind": "aggregates", "aggregates": self.aggregates}
+                if self._agg_weights:
+                    item["agg_weights"] = self._agg_weights
+                base.append(item)
             self._write(base)
 
-    def upsert_aggregate(self, name: str, entries: list[str]) -> None:
+    def upsert_aggregate(self, name: str, entries: list[str],
+                         weights: Optional[list] = None) -> None:
+        """R229：保存聚合并收口条目权重（缺位补 1、坏值回 1、封顶 MAX_KEY_SLOTS）。
+        条目清单变化 → 轮询指针归头（与 prune_stale 同口径）。"""
+        ws: list[int] = []
+        raw = weights or []
+        for i in range(len(entries)):
+            try:
+                wi = int(raw[i]) if i < len(raw) else 1
+            except (TypeError, ValueError):
+                wi = 1
+            ws.append(max(1, min(wi, MAX_KEY_SLOTS)))
         with self._lock:
             self.aggregates[name] = entries
+            self._agg_weights[name] = ws
+            self._agg_rr[name] = 0
         self._persist_aggregates()
 
     def remove_aggregate(self, name: str) -> bool:
@@ -345,6 +388,7 @@ class Registry:
                 return False
             del self.aggregates[name]
             self._agg_rr.pop(name, None)
+            self._agg_weights.pop(name, None)
             for k in [k for k in self._agg_cd if k[0] == name]:
                 self._agg_cd.pop(k, None)
         self._persist_aggregates()
@@ -539,26 +583,32 @@ class Registry:
         with self._lock:
             for agg_name in list(self.aggregates):
                 entries = self.aggregates[agg_name]
+                w_all = self._agg_weights.get(agg_name, [])
                 kept = []
-                for e in entries:
+                kept_w = []
+                for i, e in enumerate(entries):
                     if "/" in e:
                         pf = e.split("/", 1)[0]
                         if platform is not None and pf != platform:
                             kept.append(e)      # 与本次变更无关的平台，不动
+                            kept_w.append(_agg_weight_at(w_all, i))
                             continue
                     # R174：裸名（及平台无关条目）也按「当前是否可解析」清理；
                     # 平台前缀匹配但本次变更无关的「平台/模型」条目在上面已 continue
                     if self.entry_fresh(e):
                         kept.append(e)
+                        kept_w.append(_agg_weight_at(w_all, i))
                     else:
                         removed += 1
                 if kept == entries:
                     continue
                 if kept:
                     self.aggregates[agg_name] = kept
+                    self._agg_weights[agg_name] = kept_w
                     self._agg_rr[agg_name] = 0     # 条目清单变了，轮询指针归头
                 else:
                     del self.aggregates[agg_name]
+                    self._agg_weights.pop(agg_name, None)
                     self._agg_rr.pop(agg_name, None)
                 kept_names = set(self.aggregates.get(agg_name) or [])
                 for ck in [k for k in self._agg_cd
@@ -575,28 +625,39 @@ class Registry:
 
     def next_aggregate(self, name: str) -> Optional[tuple[Upstream, str, str]]:
         """轮询取一个可用条目：跳过冷却中的；全冷却则从头再试（宁可试错）。
-        返回 (upstream, 上游真实模型名, 条目串)；没有可解析条目返回 None。"""
-        resolved: list[tuple[str, tuple[Upstream, str]]] = []
-        for e in self.aggregate_entries(name):
+        返回 (upstream, 上游真实模型名, 条目串)；没有可解析条目返回 None。
+
+        v2.2.8 R229 加权：按条目权重取（虚拟节点法，镜像 next_key 的 key_weights；
+        全权重 1 = 纯轮换零回归）；冷却中的条目本轮不选，全冷却回退轮询位。
+        轮询指针 `_agg_rr[name]` 是**虚拟节点下标**（加权时），热重载后旧值用 % m 守护。"""
+        entries = self.aggregate_entries(name)
+        # (全集下标, 条目串, (upstream, 上游模型名))——权重按全集下标对齐
+        resolved: list[tuple[int, str, tuple[Upstream, str]]] = []
+        for i, e in enumerate(entries):
             r = self.resolve(e)
             if r:
-                resolved.append((e, r))
-        n = len(resolved)
-        if n == 0:
+                resolved.append((i, e, r))
+        if not resolved:
             return None
         with self._lock:
             now = time.time()
-            start = self._agg_rr.get(name, 0) % n
-            for k in range(n):
-                idx = (start + k) % n
-                if self._agg_cd.get((name, resolved[idx][0]), 0.0) <= now:
-                    self._agg_rr[name] = idx + 1
-                    up, up_model = resolved[idx][1]
-                    return up, up_model, resolved[idx][0]
-            idx = start % n
-            self._agg_rr[name] = idx + 1
-            up, up_model = resolved[idx][1]
-            return up, up_model, resolved[idx][0]
+            weights = self._agg_weights.get(name, [])
+            slots: list[tuple[int, str, tuple[Upstream, str]]] = []
+            for i, e, r in resolved:
+                slots.extend([(i, e, r)] * _agg_weight_at(weights, i))
+            m = len(slots)
+            start = self._agg_rr.get(name, 0) % m
+            for k in range(m):
+                i, e, r = slots[(start + k) % m]
+                if self._agg_cd.get((name, e), 0.0) <= now:
+                    self._agg_rr[name] = (start + k + 1) % m
+                    up, up_model = r
+                    return up, up_model, e
+            # 全部冷却 → 从轮询位再试（宁可试错）
+            i, e, r = slots[start % m]
+            self._agg_rr[name] = (start + 1) % m
+            up, up_model = r
+            return up, up_model, e
 
     def report_aggregate(self, name: str, entry: str, ok: bool) -> None:
         with self._lock:
@@ -608,11 +669,14 @@ class Registry:
     def aggregate_info(self) -> list[dict]:
         """给 UI / API：每个聚合名 + 各条目的解析状态。"""
         out = []
+        weights_all = self._agg_weights
         for name, entries in self.aggregates.items():
+            weights = weights_all.get(name, [])
             rows = []
-            for e in entries:
+            for i, e in enumerate(entries):
                 r = self.resolve(e)
-                rows.append({"entry": e, "ok": self.entry_fresh(e),
+                rows.append({"entry": e, "weight": _agg_weight_at(weights, i),
+                             "ok": self.entry_fresh(e),
                              "up_model": r[1] if r else "",
                              "platform": r[0].platform if r else e.split("/", 1)[0]})
             out.append({"name": name, "entries": rows,

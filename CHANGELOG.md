@@ -4,6 +4,14 @@
 
 ## [2.2.8] - 2026-12-25
 
+### 新增：聚合模型条目加权轮询（配置时给条目设权重）（R229）
+- 动机：用户定案（2026-12-25）——先确认聚合条目轮询机制（此前为「纯轮询 + 失败 60s 平冷跳过、条目等权」），随后提出「聚合模型能配置的时候设置模型权重」：把高配额/高优先级的上游条目多分流量。沿用上游 key 的加权轮询体例（v2.1.3 的 `key_weights` 虚拟节点法），两级选择算法同构
+- 现语义：`next_aggregate` 按条目权重取（虚拟节点法，镜像 `next_key`：每条目复制 `weight` 个 slot，封顶 `MAX_KEY_SLOTS=64`；**全权重 1 = 纯轮换零回归**）；轮询指针 `_agg_rr[name]` 语义改为**虚拟节点下标**（加权时），热重载后旧值用 `% m` 守护；条目失败的 60s 平冷（`report_aggregate`）与「全冷却回退轮询位（宁可试错）」不变（冷却与权重正交）；条目内上游 key 的分级冷却/加权轮询仍自动生效（两级正交）
+- 权重收口：与条目下标对齐，**缺位补 1、坏值回 1、封顶 64**，收口点 `_agg_weight_at` 供 `next_aggregate` / `aggregate_info` / `prune_stale_aggregate_entries` 三处共用，口径一致
+- 持久化：upstreams 文件 `_kind=aggregates` 标记项新增并列键 `agg_weights`（`{聚合名: [权重…]}`），与 `aggregates` 同标记项存放、热加载/原子保存复用同一套；旧文件无 `agg_weights` → 全部条目按权重 1（纯轮换，无回归）
+- 权重随条目清单同步：保存聚合 `upsert_aggregate` 归头轮询指针并按新清单收口权重；`prune_stale_aggregate_entries` 清理/收窄条目（删平台、删模型）时只保留 kept 条目的权重，不留陈旧高位
+- 改动面：`app/registry.py`（`_agg_weight_at` + `_agg_weights` + load / `_persist_aggregates` / `upsert_aggregate` / `remove_aggregate` / `prune_stale_aggregate_entries` / `next_aggregate` / `aggregate_info` 七处）+ `app/admin.py`（`save_aggregate` 收 `weights` 并回读收口后的实际值）+ `app/static/index.html`（聚合弹窗每条目行加权重数字输入 + 「加权轮询」文案 + 表格条目 chip 权重角标 `×N`）
+- 回归测试 R229（`test_r229_aggregate_weighted_round_robin`：独立 Registry——加权分布 3:1:1 ≈ 60/20/20、全权重缺省纯轮换且相邻不重复、高权重条目冷却中不被选到、全冷却仍回退轮询位、`aggregate_info` 输出 weight；`test_r229_aggregate_weight_persist`：client 路径——越界封顶 64 / 坏值回 1 / 缺位补 1 / 无 `weights` 字段全 1 + 删平台触发 prune 后权重同步裁剪）；hermetic 204 过 + 7 PG skip（N=211）
 
 ## [2.2.7] - 2026-12-24
 

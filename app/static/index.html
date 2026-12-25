@@ -2020,8 +2020,8 @@ function aggregatePanelHtml(){
     ? '<button class="btn primary sm" disabled title="汇总视图为只读，切到具体账号后再新增">+ 新增聚合</button>'
     : '<button class="btn primary sm" onclick="editAggregate(null)">+ 新增聚合</button>';
   const head = all
-    ? "<th>聚合名</th><th>账号</th><th>条目（按配置顺序轮询）</th><th class=\"num\">可用</th><th class=\"num\">操作</th>"
-    : "<th>聚合名</th><th>条目（按配置顺序轮询）</th><th class=\"num\">可用</th><th class=\"num\">操作</th>";
+    ? "<th>聚合名</th><th>账号</th><th>条目（加权轮询）</th><th class=\"num\">可用</th><th class=\"num\">操作</th>"
+    : "<th>聚合名</th><th>条目（加权轮询）</th><th class=\"num\">可用</th><th class=\"num\">操作</th>";
   const rows = list.map(a => {
     const ops = all
       ? '<span class="dim" style="font-size:11.5px" title="汇总视图为只读">只读 · 切到该账号操作</span>'
@@ -2032,7 +2032,7 @@ function aggregatePanelHtml(){
         <td><b class="mono">${esc(a.name)}</b></td>
         ${acctTd}
         <td>${a.entries.map(e => e.ok
-            ? `<span class="chip mono" title="解析到 ${esc(e.platform)} / ${esc(e.up_model)}">${esc(e.entry)}</span>`
+            ? `<span class="chip mono" title="解析到 ${esc(e.platform)} / ${esc(e.up_model)} · 权重 ${e.weight || 1}">${esc(e.entry)}${(e.weight && e.weight > 1) ? `<b style="margin-left:4px;color:var(--accent)">×${e.weight}</b>` : ""}</span>`
             : `<span class="chip mono dim" style="text-decoration:line-through" title="解析不到（平台停用或模型未登记）">${esc(e.entry)}</span>`).join(" ")}</td>
         <td class="num">${a.usable}/${a.entries.length}</td>
         <td class="num">${ops}</td></tr>`;
@@ -2061,8 +2061,9 @@ function aggEntryOptions(){
 function editAggregate(name){
   S.aggEdit = name
     ? (() => { const a = (S.aggregates||[]).find(x => x.name === name);
-        return {name, entries: a ? a.entries.map(e => e.entry) : []}; })()
-    : {name: "", entries: []};
+        return {name, entries: a ? a.entries.map(e => e.entry) : [],
+                weights: a ? a.entries.map(e => e.weight || 1) : []}; })()
+    : {name: "", entries: [], weights: []};
   const opts = aggEntryOptions();
   $("#modalBody").innerHTML = `
     <h3>${name ? "编辑聚合模型 · " + esc(name) : "新增聚合模型"}</h3>
@@ -2076,7 +2077,7 @@ function editAggregate(name){
         <button class="btn sm" onclick="agAddPicks()">+ 加入选中</button>
         <span class="dim" style="font-size:11.5px;align-self:center">已有 ${S.aggEdit.entries.length} 条（最多 20）</span>
       </div></div>
-    <div class="field"><label>条目顺序（轮询顺序，失败冷却 60s 自动跳过）</label>
+    <div class="field"><label>条目 + 权重（加权轮询，失败冷却 60s 自动跳过；权重 1-64）</label>
       <div id="ag_rows" style="display:flex;flex-direction:column;gap:4px;max-width:460px"></div>
       <div class="dim" style="font-size:11.5px;margin-top:4px">计费按实际命中的「平台/模型」所绑的价格规则（v2.1.2 R181）；聚合本身不设价</div></div>
     <div class="row" style="justify-content:flex-end">
@@ -2092,16 +2093,24 @@ function agRenderRows(){
     `<div style="display:flex;gap:6px;align-items:center">
       <span class="dim mono" style="font-size:11px;width:18px">${i + 1}</span>
       <span class="chip mono" style="flex:1">${esc(e)}</span>
+      <input type="number" min="1" max="64" value="${S.aggEdit.weights[i] || 1}" title="权重（1-64，越大越常被轮询选中）" style="width:52px" onchange="agW(${i},this.value)">
       <button class="btn sm" title="上移" onclick="agMove(${i},-1)">↑</button>
       <button class="btn sm" title="下移" onclick="agMove(${i},1)">↓</button>
       <button class="btn sm danger" title="移除" onclick="agDel(${i})">×</button>
     </div>`).join("") : '<span class="dim" style="font-size:12px">还没有条目，从上方选择加入</span>';
 }
+function agW(i, v){
+  const n = parseInt(v, 10);
+  S.aggEdit.weights[i] = (isNaN(n) || n < 1) ? 1 : Math.min(64, n);
+}
 function agAddPicks(){
   const sel = $("#ag_pick"); if(!sel) return;
   for(const o of sel.selectedOptions){
     const v = o.value;
-    if(!S.aggEdit.entries.includes(v) && S.aggEdit.entries.length < 20) S.aggEdit.entries.push(v);
+    if(!S.aggEdit.entries.includes(v) && S.aggEdit.entries.length < 20){
+      S.aggEdit.entries.push(v);
+      S.aggEdit.weights.push(1);
+    }
   }
   agRenderRows();
 }
@@ -2109,16 +2118,18 @@ function agMove(i, d){
   const j = i + d;
   if(j < 0 || j >= S.aggEdit.entries.length) return;
   [S.aggEdit.entries[i], S.aggEdit.entries[j]] = [S.aggEdit.entries[j], S.aggEdit.entries[i]];
+  [S.aggEdit.weights[i], S.aggEdit.weights[j]] = [S.aggEdit.weights[j], S.aggEdit.weights[i]];
   agRenderRows();
 }
-function agDel(i){ S.aggEdit.entries.splice(i, 1); agRenderRows(); }
+function agDel(i){ S.aggEdit.entries.splice(i, 1); S.aggEdit.weights.splice(i, 1); agRenderRows(); }
 
 async function saveAggregate(){
   const name = ($("#ag_name") ? $("#ag_name").value : "").trim();
   const entries = S.aggEdit.entries;
+  const weights = S.aggEdit.weights;
   if(!name || !entries.length){ alert("需要聚合名和至少一个条目"); return; }
   try{
-    await api("/api/aggregates", {method: "POST", body: {name, entries}});
+    await api("/api/aggregates", {method: "POST", body: {name, entries, weights}});
     closeModal();
     await renderProviders();
   }catch(e){ alert("保存失败：" + e.message); }

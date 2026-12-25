@@ -8184,3 +8184,116 @@ def test_r228_probe_skips_chat_for_declared_gen_kinds(client, hdr, upstream_port
         assert ri.json()["data"][0]["url"].startswith("https://fake.example/gen-m-x404img-"), ri.text
     finally:
         client.delete("/api/providers/r228gen", headers=hdr)
+
+
+# ---------------------------------------------------------------- R229 聚合条目加权轮询（v2.2.8）
+def _agg_standalone_reg(entries, weights=None):
+    """R229：不碰活实例/不读文件——手搓 Registry 只初始化 next_aggregate/report_aggregate
+    用到的状态（聚合条目 + 权重 + 冷却 + 可解析的 upstreams）。"""
+    import threading
+    from app.registry import Registry, Upstream
+    reg = Registry.__new__(Registry)
+    reg._lock = threading.RLock()
+    reg._agg_rr = {}
+    reg._agg_cd = {}
+    reg.aggregates = {"A": list(entries)}
+    reg._agg_weights = {"A": list(weights or [1] * len(entries))}
+    ups = []
+    for e in entries:
+        pf, m = e.split("/", 1)
+        ups.append(Upstream.model_validate({"platform": pf, "base_url": "http://x",
+                                            "enabled": True, "api_keys": ["k"], "models": [m]}))
+    reg.upstreams = ups
+    return reg
+
+
+def test_r229_aggregate_weighted_round_robin():
+    """R229：聚合条目加权轮询（镜像 next_key 的 key_weights 虚拟节点法）。
+    判别点：① 权重 3:1:1 的 3 条目分布≈60/20/20；② 全权重缺省 → 纯轮换（相邻不重复）；
+    ③ 高权重条目冷却中 → 本轮不选（即使权重最高）；④ 全冷却 → 回退轮询位（宁可试错）；
+    ⑤ prune_stale 收窄条目时权重同步裁剪；⑥ aggregate_info 输出 weight。"""
+    from collections import Counter
+    import time
+    reg = _agg_standalone_reg(["p1/m", "p2/m", "p3/m"], [3, 1, 1])
+    c = Counter()
+    for _ in range(6000):
+        c[reg.next_aggregate("A")[2]] += 1
+    tot = sum(c.values())
+    r0 = c.get("p1/m", 0) / tot
+    assert abs(r0 - 0.6) < 0.04, f"权重 3 条目应≈60%（实 {r0:.2f}）"
+    assert abs(c.get("p2/m", 0) / tot - 0.2) < 0.04 and abs(c.get("p3/m", 0) / tot - 0.2) < 0.04, c
+
+    # ② 全权重缺省 → 纯轮换（3 条目各 1/3，相邻不重复）
+    reg2 = _agg_standalone_reg(["q1/m", "q2/m", "q3/m"])
+    c2 = Counter(); last = None
+    for _ in range(300):
+        e = reg2.next_aggregate("A")[2]
+        c2[e] += 1
+        assert e != last, "全权重 1 纯轮换相邻两次不应选同一条目"
+        last = e
+    assert all(abs(c2[e] / 300 - 1 / 3) < 0.1 for e in ("q1/m", "q2/m", "q3/m")), c2
+
+    # ③ 高权重条目冷却中 → 不选它
+    reg3 = _agg_standalone_reg(["p1/m", "p2/m", "p3/m"], [3, 1, 1])
+    reg3._agg_cd[("A", "p1/m")] = time.time() + 60
+    c3 = Counter()
+    for _ in range(200):
+        c3[reg3.next_aggregate("A")[2]] += 1
+    assert c3.get("p1/m", 0) == 0, "冷却中的条目即使高权重也不应被选到"
+    assert c3.get("p2/m", 0) > 0 and c3.get("p3/m", 0) > 0, c3
+
+    # ④ 全冷却 → 回退轮询位（仍返回一个）
+    reg4 = _agg_standalone_reg(["p1/m", "p2/m"], [1, 1])
+    reg4._agg_cd[("A", "p1/m")] = time.time() + 60
+    reg4._agg_cd[("A", "p2/m")] = time.time() + 60
+    got = reg4.next_aggregate("A")
+    assert got is not None and got[2] in ("p1/m", "p2/m"), got
+
+    # ⑤（prune 权重裁剪在 client 路径 test_r229_aggregate_weight_persist 里验证——独立 reg
+    #    不落盘，prune removed>0 会 _persist_aggregates→_write，需真实文件态）
+
+    # ⑥ aggregate_info 输出 weight
+    reg6 = _agg_standalone_reg(["p1/m", "p2/m"], [3, 5])
+    info = reg6.aggregate_info()
+    assert [r["weight"] for r in info[0]["entries"]] == [3, 5], info
+
+
+def test_r229_aggregate_weight_persist(client, hdr, upstream_port):
+    """R229 持久化 round-trip：POST /api/aggregates 带 weights → 后端收口（缺位补 1 /
+    越界封顶 MAX_KEY_SLOTS / 坏值回 1）→ aggregate_info 回读同值；无 weights 字段 → 全 1。"""
+    for plat, m in (("r229a", "m1"), ("r229b", "m2"), ("r229c", "m3")):
+        r = client.post("/api/providers", headers=hdr, json={
+            "platform": plat, "name": f"R229 {plat}", "type": "openai",
+            "base_url": f"http://127.0.0.1:{upstream_port}/v1", "api_keys": ["pk"],
+            "models": [m]})
+        assert r.status_code == 200, r.text
+    try:
+        ra = client.post("/api/aggregates", headers=hdr, json={
+            "name": "r229w", "entries": ["r229a/m1", "r229b/m2", "r229c/m3"],
+            "weights": [3, 99, "bad"]})
+        assert ra.status_code == 200, ra.text
+        assert ra.json()["weights"] == [3, 64, 1], ra.json()
+        data = client.get("/api/aggregates", headers=hdr).json()["data"]
+        a = [x for x in data if x["name"] == "r229w"][0]
+        assert [r["weight"] for r in a["entries"]] == [3, 64, 1], a
+        rb = client.post("/api/aggregates", headers=hdr, json={
+            "name": "r229s", "entries": ["r229a/m1", "r229b/m2"], "weights": [5]})
+        assert rb.json()["weights"] == [5, 1], rb.json()
+        rc = client.post("/api/aggregates", headers=hdr, json={
+            "name": "r229n", "entries": ["r229a/m1", "r229b/m2"]})
+        assert rc.json()["weights"] == [1, 1], rc.json()
+        # prune 权重裁剪（R229）：删平台 → 指向它的条目被清 + 权重同步（真实文件态）
+        rp = client.post("/api/aggregates", headers=hdr, json={
+            "name": "r229pr", "entries": ["r229a/m1", "r229b/m2"], "weights": [7, 5]})
+        assert rp.status_code == 200, rp.text
+        assert client.delete("/api/providers/r229b", headers=hdr).status_code == 200
+        d2 = client.get("/api/aggregates", headers=hdr).json()["data"]
+        ap = [x for x in d2 if x["name"] == "r229pr"]
+        assert ap and len(ap[0]["entries"]) == 1, ap
+        assert ap[0]["entries"][0]["entry"] == "r229a/m1", ap
+        assert ap[0]["entries"][0]["weight"] == 7, ap
+    finally:
+        for n in ("r229w", "r229s", "r229n", "r229pr"):
+            client.delete(f"/api/aggregates/{n}", headers=hdr)
+        for plat in ("r229a", "r229b", "r229c"):
+            client.delete(f"/api/providers/{plat}", headers=hdr)
