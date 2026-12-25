@@ -73,6 +73,22 @@
   .scroll{flex:1;overflow-y:auto}
   .col{max-width:720px;margin:0 auto;padding:22px 16px 10px}
 
+  /* v2.2.7 R225：对话主界面左侧信息栏——当前模型 meta 全字段 + 原始 key 回显 */
+  .cbody{display:flex;flex:1;min-height:0}
+  .side{width:236px;flex:none;border-right:1px solid var(--border);background:var(--panel2);
+        padding:14px 12px;overflow-y:auto}
+  .sblock{margin-bottom:16px}
+  .slabel{font-size:11px;color:var(--muted);margin-bottom:8px;letter-spacing:.2px}
+  .sitem{margin-bottom:10px}
+  .sitem .mk{font-size:11px;color:var(--muted);line-height:1.4}
+  .sitem .mv{font-family:var(--mono);font-size:12.5px;color:var(--fg);word-break:break-all;line-height:1.5}
+  .sitem .mv .mh{color:var(--muted);margin-left:5px;font-size:11.5px}
+  .snone{font-size:12px;color:var(--muted)}
+  .skey{font-family:var(--mono);font-size:11.5px;color:var(--fg);word-break:break-all;line-height:1.55;
+        background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:7px 9px;user-select:all}
+  .right{flex:1;display:flex;flex-direction:column;min-width:0}
+  @media (max-width:820px){.side{display:none}}
+
   /* 空状态：问候 + 建议气泡 */
   #empty{margin-top:16vh;text-align:center}
   #empty .greet{font-size:22px;font-weight:700}
@@ -165,26 +181,40 @@
       <button class="tbtn icon" id="btnGear" title="设置">⚙</button>
     </div>
   </div>
-  <div class="scroll" id="scroller">
-    <div class="col">
-      <div id="empty">
-        <div class="greet">你好，我是 llmrelay Chat</div>
-        <div class="gsub2">想试试什么？</div>
-        <div class="chips" id="sugs">
-          <button data-s="用一句话介绍你自己">用一句话介绍你自己</button>
-          <button data-s="写一段 Python 快排（带注释）">写一段 Python 快排</button>
-          <button data-s="给我 3 条实用的英语学习建议">给我 3 条实用建议</button>
+  <div class="cbody">
+    <aside class="side" id="side">
+      <div class="sblock">
+        <div class="slabel">当前模型 meta（/v1/models 原样）</div>
+        <div id="sideMeta"></div>
+      </div>
+      <div class="sblock">
+        <div class="slabel">原始 Key</div>
+        <div class="skey" id="sideKey">（未设置）</div>
+      </div>
+    </aside>
+    <div class="right">
+      <div class="scroll" id="scroller">
+        <div class="col">
+          <div id="empty">
+            <div class="greet">你好，我是 llmrelay Chat</div>
+            <div class="gsub2">想试试什么？</div>
+            <div class="chips" id="sugs">
+              <button data-s="用一句话介绍你自己">用一句话介绍你自己</button>
+              <button data-s="写一段 Python 快排（带注释）">写一段 Python 快排</button>
+              <button data-s="给我 3 条实用的英语学习建议">给我 3 条实用建议</button>
+            </div>
+          </div>
+          <div id="msgs"></div>
         </div>
       </div>
-      <div id="msgs"></div>
+      <div class="composerwrap">
+        <div class="composer">
+          <textarea id="composer" rows="1" placeholder="输入消息…（Enter 发送 · Shift+Enter 换行）"></textarea>
+          <button id="send" title="发送" disabled>↑</button>
+        </div>
+        <div class="cfoot">key 不进 URL · 按用量计费 · 模型切换即新会话</div>
+      </div>
     </div>
-  </div>
-  <div class="composerwrap">
-    <div class="composer">
-      <textarea id="composer" rows="1" placeholder="输入消息…（Enter 发送 · Shift+Enter 换行）"></textarea>
-      <button id="send" title="发送" disabled>↑</button>
-    </div>
-    <div class="cfoot">key 不进 URL · 按用量计费 · 模型切换即新会话</div>
   </div>
 </div>
 
@@ -341,6 +371,7 @@
     await checkDemoAccess();
     if(demoOk) await refreshModels();
     updateStart();
+    renderSide();
   }
   // ---- v2.2.7 R224：所选模型 meta 小字（上下文窗口 / 最大输出） ----
   // 数据源 = /v1/models 条目的 context_length / max_output_tokens（服务端已按「操作员自定义 > 上游声明」合成）；
@@ -362,6 +393,35 @@
   function renderMeta(){
     $("gateMeta").textContent = metaText($("modelGateSel").value || "");
     $("tbMeta").textContent = metaText($("modelSel").value || "");
+    renderSide();
+  }
+  // ---- v2.2.7 R225：对话主界面左侧信息栏——当前模型 meta 全字段（/v1/models 条目原样）+ 原始 key 回显 ----
+  // meta 列表不做二次拉取/合成，/v1/models 返回什么就列什么（含未格式化原值 + 格式化小字）；
+  // key 显示 keyNow() 原始全文（不掩码，user-select:all 方便整串选中）。
+  const META_LABELS = { context_length: "上下文窗口 context_length", max_output_tokens: "最大输出 max_output_tokens",
+    model_kind: "模型类型 model_kind", owned_by: "归属 owned_by" };
+  const META_ORDER = ["context_length", "max_output_tokens", "model_kind", "owned_by", "object", "created"];
+  function metaFields(id){
+    const m = modelMeta[id];
+    if(!m) return [];
+    const keys = Object.keys(m).filter(k => k !== "id");
+    keys.sort((a, b) => {
+      const ia = META_ORDER.indexOf(a), ib = META_ORDER.indexOf(b);
+      return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+    });
+    return keys.map(k => {
+      const v = m[k];
+      const txt = (v && typeof v === "object") ? JSON.stringify(v) : String(v);
+      const h = ((k === "context_length" || k === "max_output_tokens") && Number(v) > 0) ? fmtTok(v) : "";
+      return `<div class="sitem"><div class="mk">${escH(META_LABELS[k] || k)}</div>` +
+             `<div class="mv">${escH(txt)}${h ? `<span class="mh">${escH(h)}</span>` : ""}</div></div>`;
+    });
+  }
+  function renderSide(){
+    const id = $("modelSel").value || $("modelGateSel").value || "";
+    const html = metaFields(id).join("");
+    $("sideMeta").innerHTML = html || '<div class="snone">该模型未返回 meta 字段</div>';
+    $("sideKey").textContent = keyNow() || "（未设置）";
   }
   $("modelGateSel").addEventListener("change", renderMeta);
   function updateStart(){ $("btnStart").disabled = !$("modelGateSel").value; }
@@ -529,7 +589,7 @@
     clearTimeout(fetchT);
     fetchT = setTimeout(() => { if(keyNow()) keyPipeline(); }, 500);
   }
-  ["key", "keySet"].forEach(id => $(id).addEventListener("input", () => { hint("", false); scheduleKeyFetch(); }));
+  ["key", "keySet"].forEach(id => $(id).addEventListener("input", () => { hint("", false); renderSide(); scheduleKeyFetch(); }));
 
   function enterChat(){
     localStorage.setItem(LS.model, $("modelGateSel").value);
@@ -547,6 +607,7 @@
     $("sys").value = localStorage.getItem(LS.sys) || "";
     syncKeyInputs(localStorage.getItem(LS.key) || "");
     echoBase();
+    renderSide();
     $("btnStart").addEventListener("click", async () => {
       const key = keyNow();
       if(!key){ hint("请先填下游 API Key", true); return; }
