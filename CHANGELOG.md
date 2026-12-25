@@ -2,6 +2,9 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/)，版本号用 SemVer。
 
+## [2.2.8] - 2026-12-25
+
+
 ## [2.2.7] - 2026-12-24
 
 ### 新增：模型元数据透传（上游声明）+ demo Chat 页展示所选模型上下文/输出上限（R224）
