@@ -157,7 +157,8 @@ ANTHROPIC_AUTH_TOKEN=«redacted:sk-…»
 | POST | `/v1/messages` | Anthropic 协议对话，流式 / 非流式 |
 | POST | `/v1/messages/count_tokens` | Anthropic 上游代理；OpenAI 上游本地估算 |
 | GET | `/v1/models` | 聚合所有平台的模型；带 `anthropic-version` 头时返回 Anthropic 形状 |
-| GET | `/v1/models/{id}` | 单模型详情（`id` / `created` / `owned_by` / 可选 `context_length` / `max_output_tokens`），供客户端模型自省 |
+| GET | `/v1/models/{id}` | 单模型详情（`id` / `created` / `owned_by` / 可选 `context_length` / `max_output_tokens` / `meta_sources`），供客户端模型自省 |
+| — | `/v1/models` 条目的 `meta_sources` | 两个 meta 字段各自的来源拆解（R226）：`{upstream: 上游 /models 声明值|null, custom: 控制台自定义值|null, effective: 最终输出(=条目上的 context_length / max_output_tokens)|null, source: custom/upstream/null}`；聚合模型为 `{effective, source: aggregate_min, entries: [{entry, resolved, upstream, custom, effective, source}]}`（聚合最终输出 = 各可解析条目合成值 MIN，缺值则该字段不暴露） |
 | GET | `/healthz` | 健康检查 |
 
 鉴权：`Authorization: Bearer <你的 API Key>` 或 `x-api-key: <你的 API Key>`
