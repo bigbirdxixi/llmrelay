@@ -64,7 +64,7 @@ flowchart TB
     auth --> tenant --> route --> think --> trans --> keys
   end
 
-  subgraph Up[上游平台 · 21 家预设模板]
+  subgraph Up[上游平台 · 23 家预设模板]
     direction LR
     u1[DeepSeek / 智谱 / Kimi / 百炼 …]
     u2[OpenAI / Anthropic / Gemini …]
@@ -424,13 +424,13 @@ RELAY_TEST_PG_DSN=postgresql://user:<PG 密码>@host:5432/dbname python -m pytes
 
 ## 10. 支持的上游平台
 
-控制台内置 **21 家预设模板**（「新增平台」下拉框直接选，自动填 base_url / 协议 / 模型）：
+控制台内置 **23 家预设模板**（「新增平台」下拉框直接选，自动填 base_url / 协议 / 模型）：
 
 DeepSeek、硅基流动、Kimi / Moonshot、智谱 GLM、阿里百炼 / DashScope、OpenRouter、
 OpenAI 官方、Anthropic 官方、Agnes apihub、本地 Ollama、魔塔（ModelScope 推理）、
 HuggingFace（Inference）、Nous Research（Inference）、NVIDIA NIM（Build）、
 Google AI Studio（Gemini）、火山方舟（豆包）、阶跃星辰（StepFun）、
-讯飞星火（Spark）、MiniMax、xAI（Grok）、Mistral。
+讯飞星火（Spark）、MiniMax、xAI（Grok）、Mistral、商汤 SenseNova（日日新）、AMD Radeon Token Factory。
 
 其他 OpenAI 兼容 / Anthropic 原生网关均可**自定义**接入（填 base_url + 模型即可）。
 想加新厂商？按 [CONTRIBUTING.md](CONTRIBUTING.md#新增上游平台预设) 提 PR。

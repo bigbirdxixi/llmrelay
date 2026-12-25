@@ -23,6 +23,12 @@
 - 改动面：`app/registry.py`（`meta_source` + `aggregate_meta_sources` + `model_index` 条目带 `meta_sources`）+ `app/main.py`（`/v1/models` 列表/单查输出 `meta_sources`，聚合走 aggregate_meta_sources）+ `app/static/chat.html`（删 tbMeta/tbmeta CSS；侧栏 `META_FIELD_LABELS`/`META_SRC_LABELS`/`META_OTHER_ORDER`/`tokCell`/`srcTag`/`metaFields` 重写；`.skv`/`.stag` 样式）
 - 回归测试 R226（`test_r226_meta_sources`：上游透传 / 只声明一半 / 全无 的 meta_sources 形状；自定义覆盖保留 upstream 原值 + source=custom；自定义补缺字段；聚合逐条目来源 + MIN + 缺值不暴露；单查与列表一致；chat 来源拆解锚点 + 顶栏 tbMeta 撤除负断言 + gateMeta 保留；test_r224 锚点同步去 tbMeta）；hermetic 全量 200 过 + 7 PG skip（N=207）
 
+### 新增：上游平台模板 +2——商汤 SenseNova（日日新）、AMD Radeon Token Factory（R227）
+- 动机：用户要求在上游配置模板（新增平台下拉）里加这两个平台
+- 现语义：`sensenova`「商汤 SenseNova（日日新）」= OpenAI 兼容，Base URL `https://token.sensenova.cn/v1`，预置 `sensenova-6.9-flash` / `sensenova-6.8-flash-lite` / `deepseek-flash` / `glm-5.3`，thinking_off=`reasoning_effort`（默认思考，关思考 reasoning_effort=none / thinking.type=disabled；low/high/max，medium·xhigh 映射 high）；`radeon`「AMD Radeon Token Factory」= OpenAI 兼容，Base URL `https://developer.amd.com.cn/radeon/api/v1`（仅中国站），预置 9 个公开免费模型（MiMo-V2.6-Flash / DeepSeek-V4.1-Flash-1017 / DeepSeek-V4-Flash-0731 / GLM-5.3-Flash / Qwen3.8-27B / Gemma-4-31B-IT / MiniCPM-V-4.7-35B-A3B / MiniCPM-V-4.7-1B / MiniCPM5-2B），thinking_off=auto；两个 note 写明 key 前缀（sk- / rc-）、积分/限流（429+Retry-After）、思考控制差异（Radeon 思考内容在 message.reasoning、未列参数被静默丢弃、d3/d3-flash/Clef 是决策分类模型不是聊天模型）等踩坑点；README 模板计数 21→23 同步
+- 改动面：`app/admin.py`（PRESETS 追加两条）+ `README.md`（§10 预设清单/计数/架构图）
+- 回归测试 R227（`test_r227_sensenova_radeon_presets`：两模板存在 + type/base_url/models/thinking_off/note 锚点 + slug 与 base_url 全局防重）；hermetic 全量 201 过 + 7 PG skip（N=208）
+
 ## [2.2.6] - 2026-12-21
 
 ### 新增：demo 参考客户端页开关 + 控制台 Demo 入口 + Chat/Live 参考客户端（R222）

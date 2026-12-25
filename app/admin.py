@@ -241,6 +241,18 @@ PRESETS: list[dict[str, Any]] = [
      "models": ["mistral-large-latest", "mistral-small-latest", "codestral-latest"],
      "extra": {}, "thinking_off": "auto",
      "note": "Mistral 官方 API（OpenAI 兼容）；key 在 console.mistral.ai 创建，部分模型有免费额度；国内直连需代理"},
+    {"platform": "sensenova", "name": "商汤 SenseNova（日日新）", "type": "openai",
+     "base_url": "https://token.sensenova.cn/v1",
+     "models": ["sensenova-6.9-flash", "sensenova-6.8-flash-lite", "deepseek-flash", "glm-5.3"],
+     "extra": {}, "thinking_off": "reasoning_effort",
+     "note": "商汤日日新开放平台（platform.sensenova.cn，OpenAI 兼容；Base URL 固定 https://token.sensenova.cn/v1）。API Key 在控制台「API Keys」创建（sk- 开头）。模型默认开启思考：关思考传 reasoning_effort=\"none\"（也可 thinking.type=disabled）；可选 low / high / max（medium、xhigh 会被上游映射成 high）。sensenova-6.9-flash 支持 1M 上下文、max_tokens 默认 65536 上限 393216、支持图片输入与工具调用；sensenova-u1.6-lite 是图片创作模型（本模板未预置，需要时手动加）。公测积分：通用积分池滚动 5 小时 120,000 / 周 1,200,000，Flash-Lite 另有专属积分池。Claude Code 接入用 ANTHROPIC_BASE_URL=https://token.sensenova.cn（不能带 /v1 后缀）"},
+    {"platform": "radeon", "name": "AMD Radeon Token Factory", "type": "openai",
+     "base_url": "https://developer.amd.com.cn/radeon/api/v1",
+     "models": ["MiMo-V2.6-Flash", "DeepSeek-V4.1-Flash-1017", "DeepSeek-V4-Flash-0731",
+                "GLM-5.3-Flash", "Qwen3.8-27B", "Gemma-4-31B-IT",
+                "MiniCPM-V-4.7-35B-A3B", "MiniCPM-V-4.7-1B", "MiniCPM5-2B"],
+     "extra": {}, "thinking_off": "auto",
+     "note": "AMD Radeon Cloud Token Factory（免费共享模型 API，OpenAI 兼容；仅中国站 developer.amd.com.cn/radeon/tokenfactory）。API Key 在 Token Factory 页面「Your API key」卡里复制（rc- 开头，同一 key 可调全部模型），保存后点「重新拉取」可核对当前可用模型。免费但有额度：按积分（pts）计每日上限、北京时间 00:00 重置；有每分钟请求数与并发限流，超限 429（响应带 Retry-After）；非流式请求最多等 10 分钟，长生成建议开流式。思考控制用 reasoning_effort（各模型接受档位不同：通用 low/medium；关闭思考对 DeepSeek 系传 none 有效，Qwen3.8-27B、GLM-5.3-Flash、MiMo-V2.6-Flash 等仍会思考），思考内容在 message.reasoning（不是 reasoning_content）。stop / seed / logprobs / top_k 等未列参数会被网关静默丢弃；不在目录的模型名 400。d3 / d3-flash / Clef 是 /v1/systemone 决策分类模型、不是聊天模型（未预置）；该站还提供 Anthropic Messages 兼容端点"},
 ]
 
 

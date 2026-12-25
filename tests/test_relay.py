@@ -8109,3 +8109,32 @@ def test_r226_meta_sources(client, hdr, upstream_port):
     finally:
         client.delete(f"/api/aggregates/{agg}", headers=hdr)
         client.delete(f"/api/providers/{plat}", headers=hdr)
+
+
+# ---------------------------------------------------------------- R227 商汤 / AMD Radeon Token Factory 模板（v2.2.7）
+def test_r227_sensenova_radeon_presets(client, hdr):
+    """v2.2.7 R227：上游模板 +2——商汤 SenseNova（日日新）与 AMD Radeon Token Factory。
+    锁死 slug / 协议 / Base URL / 预置模型 / thinking_off / note，且不破坏「slug 与 base_url 全局不重复」。"""
+    body = client.get("/api/providers", headers=hdr).json()
+    by_slug = {p["platform"]: p for p in body["presets"]}
+    sn = by_slug.get("sensenova")
+    assert sn, "商汤 SenseNova 模板应在 presets 下拉里"
+    assert sn["type"] == "openai"
+    assert sn["base_url"] == "https://token.sensenova.cn/v1", sn["base_url"]
+    assert sn["models"] == ["sensenova-6.9-flash", "sensenova-6.8-flash-lite", "deepseek-flash", "glm-5.3"], sn["models"]
+    assert sn["thinking_off"] == "reasoning_effort", sn["thinking_off"]
+    assert "reasoning_effort" in sn["note"] and "ANTHROPIC_BASE_URL" in sn["note"], sn["note"]
+    rd = by_slug.get("radeon")
+    assert rd, "AMD Radeon Token Factory 模板应在 presets 下拉里"
+    assert rd["type"] == "openai"
+    assert rd["base_url"] == "https://developer.amd.com.cn/radeon/api/v1", rd["base_url"]
+    for m in ("MiMo-V2.6-Flash", "DeepSeek-V4.1-Flash-1017", "DeepSeek-V4-Flash-0731",
+              "GLM-5.3-Flash", "Qwen3.8-27B", "Gemma-4-31B-IT",
+              "MiniCPM-V-4.7-35B-A3B", "MiniCPM-V-4.7-1B", "MiniCPM5-2B"):
+        assert m in rd["models"], f"Radeon 模板缺预置模型 {m}"
+    assert "rc-" in rd["note"] and "429" in rd["note"] and "reasoning_effort" in rd["note"], rd["note"]
+    # 全局不重复（新增模板不得撞已有 slug / base_url）
+    slugs = [p["platform"] for p in body["presets"]]
+    bases = [p["base_url"] for p in body["presets"]]
+    assert len(slugs) == len(set(slugs)), slugs
+    assert len(bases) == len(set(bases)), bases
