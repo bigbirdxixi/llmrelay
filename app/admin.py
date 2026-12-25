@@ -21,7 +21,7 @@ from . import geoip as G
 from . import mailer as M
 from . import pricing as P
 from .gateway import POOL_MAIN, POOL_PROXY, UpstreamError
-from .registry import Registry, Upstream, fetch_models, fetch_models_meta
+from .registry import Registry, Upstream, fetch_models_meta
 
 router = APIRouter(prefix="/api")
 
@@ -626,6 +626,25 @@ async def upsert_provider(request: Request, _: None = Depends(auth)):
             row["extra"]["model_pricing_rule"] = mpr
         else:
             row["extra"].pop("model_pricing_rule", None)
+    # v2.2.7 R224：上游元数据快照 extra.model_upstream_meta 由 relay 自动维护（拉模型抓取落盘）——
+    # 载荷里的该键忽略（高级 JSON 手改无效），沿用已存快照并按最终模型清单（models ∪ 别名目标）
+    # 收窄，已删模型不留陈旧条目（model_kind 同体例）
+    row["extra"] = dict(row.get("extra") or {})
+    old_snap = ((existing.extra or {}).get("model_upstream_meta") if existing else None) or {}
+    keep_names = set(row.get("models") or []) | set((row.get("model_map") or {}).values())
+    snap: dict[str, dict] = {}
+    if isinstance(old_snap, dict):
+        for mk, mv in old_snap.items():
+            if mk in keep_names and isinstance(mv, dict):
+                clean = {k: v for k, v in mv.items()
+                         if k in ("context_length", "max_output_tokens")
+                         and isinstance(v, int) and not isinstance(v, bool) and v > 0}
+                if clean:
+                    snap[mk] = clean
+    if snap:
+        row["extra"]["model_upstream_meta"] = snap
+    else:
+        row["extra"].pop("model_upstream_meta", None)
     try:
         saved = reg.upsert(row)
     except Exception as exc:  # noqa: BLE001
@@ -679,21 +698,36 @@ async def refresh_models(platform: str, request: Request, _: None = Depends(auth
     if not up.api_keys:
         raise HTTPException(400, "该平台还没有配置 api key")
     try:
-        models = await fetch_models(up, gw.client_for(up))
+        models, mctx, mout = await fetch_models_meta(up, gw.client_for(up))
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(502, f"拉取模型失败: {exc}") from exc
     if models:
         reg.set_models(platform, models)
+        # v2.2.7 R224：同一次拉取顺带刷新「上游声明的元数据快照」（extra.model_upstream_meta）——
+        # 拉模型 = 同步模型清单 + 元数据的权威动作；/v1/models 对未自定义的模型透传这些值
+        meta: dict[str, dict] = {}
+        for m in models:
+            d: dict[str, int] = {}
+            if mctx.get(m):
+                d["context_length"] = mctx[m]
+            if mout.get(m):
+                d["max_output_tokens"] = mout[m]
+            if d:
+                meta[m] = d
+        reg.set_upstream_meta(platform, meta)
     return {"ok": True, "count": len(models), "models": models}
 
 
 @router.get("/providers/{platform}/available-models")
 async def available_models(platform: str, request: Request, _: None = Depends(auth)):
-    """拉取上游模型列表但**不写回配置**（编辑平台里模型下拉框用）。
+    """拉取上游模型列表但不改模型清单（编辑平台里模型下拉框用）。
 
     v2.2.4 R215：额外带出 model_context（上游 /models 条目自带的上下文窗口值，
-    仅 context_length / max_context_tokens 为正整数时抓取）——UI「拉模型」添加时
-    预填「上下文大小」列（R214 列仍权威：操作员可改/可清；多数上游不返回 → 空表）。"""
+    仅 context_length / max_context_tokens 为正整数时抓取）。
+    v2.2.7 R224：另带 model_output（输出上限：max_output_tokens / max_completion_tokens /
+    top_provider.max_completion_tokens），并把两者落盘为 extra.model_upstream_meta 快照——
+    /v1/models 对未自定义的模型透传；模型清单仍由 POST /providers 保存决定（本端点不动）。
+    """
     reg = _reg_scoped(request)
     gw = request.app.state.gw
     up = reg.find(platform)
@@ -702,10 +736,26 @@ async def available_models(platform: str, request: Request, _: None = Depends(au
     if not up.api_keys:
         raise HTTPException(400, "该平台还没有配置 api key")
     try:
-        models, mctx = await fetch_models_meta(up, gw.client_for(up))
+        models, mctx, mout = await fetch_models_meta(up, gw.client_for(up))
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(502, f"拉取模型失败: {exc}") from exc
-    return {"ok": True, "count": len(models), "models": models, "model_context": mctx}
+    # v2.2.7 R224：本次抓到的上游元数据快照落盘（extra.model_upstream_meta）——
+    # 按全量拉取清单写入，平台保存（upsert）时再按最终模型清单收窄。
+    meta: dict[str, dict] = {}
+    for m in models:
+        d: dict[str, int] = {}
+        if mctx.get(m):
+            d["context_length"] = mctx[m]
+        if mout.get(m):
+            d["max_output_tokens"] = mout[m]
+        if d:
+            meta[m] = d
+    try:
+        reg.set_upstream_meta(platform, meta)
+    except KeyError:
+        pass   # 平台在拉取期间被删：无需落盘
+    return {"ok": True, "count": len(models), "models": models,
+            "model_context": mctx, "model_output": mout}
 
 
 @router.post("/providers/{platform}/test")

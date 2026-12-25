@@ -7366,14 +7366,16 @@ def test_r214_context_length_column():
 # ---------------------------------------------------------------- R215 拉模型抓取上游窗口 + 列预填（v2.2.4）
 def test_r215_fetch_models_context_meta(client, hdr, upstream_port):
     """v2.2.4 R215：available-models 端点抓取上游 /models 条目自带的上下文窗口（model_context），
-    UI「拉模型」添加时预填「上下文大小」列（R214 列仍权威：可改/可清）。
+    UI「拉模型」添加时预填「上下文大小」列（R215 版行为）；v2.2.7 R224 起改为 placeholder 提示、
+    留空 = 跟随上游声明快照（列值 = 自定义覆盖）。
 
     - 只认两个无歧义窗口键 context_length / max_context_tokens（正整数或数字字符串）；
       max_input_tokens / max_tokens 是输入/输出上限（上限≠窗口，R183 教训）永不抓；
       非数值 / 非正 / 无字段 → 不抓（该模型列保持空）
-    - models 清单语义不变（仅名字）；refresh-models 写回不携带任何窗口元数据（预填只发生在 UI 列）
+    - models 清单语义不变（仅名字）、R224 起同一次拉取顺带写 extra.model_upstream_meta 上游声明快照
+      （不写自定义列 model_context_length）
     - 前端锚点：fetchAvailableModels 按平台缓存 S.availCtx（读 r.model_context）、
-      addModel 预填（不覆盖已填值）、delModel 清理 editCtx"""
+      行 placeholder 读缓存（R224 起不再自动预填 editCtx）、delModel 清理 editCtx"""
     from pathlib import Path
 
     r1 = client.post("/api/providers", headers=hdr, json={
@@ -7388,7 +7390,7 @@ def test_r215_fetch_models_context_meta(client, hdr, upstream_port):
     # 只抓合法窗口值：int / 数字字符串 / 兜底键 max_context_tokens；上限类与非数值/非正不抓
     assert j["model_context"] == {"ctx-meta": 512000, "ctx-str": 65536, "ctx-max": 131072}, j
 
-    # refresh-models（写回）语义不变：仅名字；窗口元数据绝不写进 extra（列才是权威落点）
+    # refresh-models（写回）：模型清单 + R224 上游声明快照；自定义列 model_context_length 不写
     r2 = client.post("/api/providers/r215ctx/refresh-models", headers=hdr)
     assert r2.status_code == 200, r2.text
     assert r2.json()["models"] == j["models"], "写回仍为名字清单（不含元数据）"
@@ -7396,7 +7398,7 @@ def test_r215_fetch_models_context_meta(client, hdr, upstream_port):
          if x["platform"] == "r215ctx"][0]
     assert p["models"] == j["models"]
     assert "model_context_length" not in (p.get("extra") or {}), \
-        "拉模型不得把窗口元数据写进 extra（预填只发生在 UI 列，操作员确认后才落盘）"
+        "拉模型只写 extra.model_upstream_meta 上游快照（R224），不写自定义列 model_context_length"
 
     # 前端结构锚点（同 R214 体例）
     root = Path(__file__).resolve().parent.parent
@@ -7404,10 +7406,10 @@ def test_r215_fetch_models_context_meta(client, hdr, upstream_port):
     for anchor in (
         "S.availCtx = S.availCtx || {}",              # fetchAvailableModels：按平台缓存
         "r.model_context",                              # 读后端新字段
-        "S.availCtx[S.editingPlatform]",                # addModel 预填读缓存
+        "(S.availCtx || {})[S.editingPlatform]",       # 行占位提示读缓存（R224 起不再预填）
         "delete S.editCtx[name]",                       # delModel 清理列值
         "availCtx: {},",                                # S 状态声明
-        "若上游 /models 声明了窗口会自动预填",            # 模型级设置标签说明
+        "留空 = 跟随上游声明",                           # 模型级设置标签说明（R224 语义）
     ):
         assert anchor in html, f"index.html 缺 R215 锚点 {anchor!r}"
 
@@ -7850,3 +7852,148 @@ def test_r223_demo_tenant_gate(client, hdr, monkeypatch):
     for anchor in ("saveDemoPages()", 'class="demoCk"', 'api("/api/settings/demo"',
                    'fetch(BASE + "/api/settings/demo"'):
         assert anchor in idx, f"index.html 缺 R223 Demo 设置组锚点 {anchor!r}"
+
+
+# ---------------------------------------------------------------- R224 模型 meta 透传（v2.2.7）
+def test_r224_model_meta_passthrough(client, hdr, upstream_port):
+    """v2.2.7 R224：模型元数据（上下文窗口 context_length / 输出上限 max_output_tokens）
+    「自定义 > 上游声明快照 > 空」三级优先级 + demo chat 页展示。
+
+    - 拉模型（refresh-models / available-models）时把上游 /models 声明的元数据落盘为
+      extra.model_upstream_meta 快照：窗口键 context_length / max_context_tokens；输出上限键
+      max_output_tokens / max_completion_tokens / top_provider.max_completion_tokens；非法值不抓
+    - /v1/models（列表 + 单查）按「操作员自定义 > 上游声明快照」合成：都没配 = 键缺席（不返回 0）
+    - 上游快照由 relay 维护：平台保存载荷里的 model_upstream_meta 被忽略（沿用已存并收窄到当前清单）
+    - 聚合模型：context_length / max_output_tokens 都取各可解析条目合成值的 min，任一条目缺值则键缺席
+    - 前端锚点：chat.html meta 展示（gateMeta/tbMeta/fmtTok/metaText）；index.html 上下文列留空
+      = 跟随上游（不再自动预填 S.editCtx）、placeholder 显示上游声明值
+    """
+    from pathlib import Path
+
+    client.cookies.clear()   # R210 先例：cookie 残留会把写请求导向别租户
+    bh = {"authorization": f"Bearer {conftest._TEST_API_KEY}"}
+    base = f"http://127.0.0.1:{upstream_port}/upmeta/v1"
+
+    def _prov(platform):
+        return [x for x in client.get("/api/providers", headers=hdr).json()["data"]
+                if x["platform"] == platform][0]
+
+    for plat in ("r224p", "r224q"):
+        r = client.post("/api/providers", headers=hdr, json={
+            "platform": plat, "name": "R224 upmeta", "type": "openai",
+            "base_url": base, "api_keys": ["pk"], "models": []})
+        assert r.status_code == 200, r.text
+    snap_exp = {
+        "up-both": {"context_length": 262144, "max_output_tokens": 32768},
+        "up-out-only": {"max_output_tokens": 16384},
+        "up-or": {"context_length": 131072, "max_output_tokens": 8192},
+    }
+    try:
+        # 1) available-models：带出 model_output 并把快照落盘（不是自定义列）
+        j = client.get("/api/providers/r224p/available-models", headers=hdr).json()
+        assert j["count"] == 6, j
+        assert j["models"] == ["up-bad", "up-both", "up-in-only", "up-or", "up-out-only", "up-plain"], j
+        assert j["model_context"] == {"up-both": 262144, "up-or": 131072}, j
+        assert j["model_output"] == {"up-both": 32768, "up-out-only": 16384, "up-or": 8192}, j
+        p = _prov("r224p")
+        assert p["extra"].get("model_upstream_meta") == snap_exp, p["extra"].get("model_upstream_meta")
+        assert "model_context_length" not in (p.get("extra") or {}), "快照 ≠ 自定义列"
+
+        # 2) refresh-models：清单 + 快照同一次落盘（没声明任何 meta 的模型不入快照）
+        r2 = client.post("/api/providers/r224p/refresh-models", headers=hdr)
+        assert r2.status_code == 200, r2.text
+        assert r2.json()["models"] == j["models"]
+        p = _prov("r224p")
+        assert p["models"] == j["models"]
+        assert p["extra"].get("model_upstream_meta") == snap_exp
+
+        # 3) /v1/models：无自定义 → 透传上游声明（列表 + 单查一致）；没声明的字段键缺席
+        data = {x["id"]: x for x in client.get("/v1/models", headers=bh).json()["data"]}
+        a = data["r224p/up-both"]
+        assert a["context_length"] == 262144 and a["max_output_tokens"] == 32768, a
+        o = data["r224p/up-out-only"]
+        assert o.get("max_output_tokens") == 16384 and "context_length" not in o, o
+        org = data["r224p/up-or"]
+        assert org["context_length"] == 131072 and org["max_output_tokens"] == 8192, org
+        plain = data["r224p/up-plain"]
+        assert "context_length" not in plain and "max_output_tokens" not in plain, plain
+        assert "max_output_tokens" not in data["r224p/up-bad"], data["r224p/up-bad"]
+        inonly = data["r224p/up-in-only"]
+        assert "context_length" not in inonly and "max_output_tokens" not in inonly, inonly  # max_tokens 不抓
+        single = client.get("/v1/models/r224p/up-both", headers=bh).json()
+        assert single["context_length"] == 262144 and single["max_output_tokens"] == 32768, single
+
+        # 4) 自定义覆盖：model_context_length / model_max_output_tokens 优先于上游快照；
+        #    平台保存载荷里的 model_upstream_meta 被忽略（沿用已存快照并收窄）
+        rr = client.post("/api/providers", headers=hdr, json={
+            "platform": "r224p", "name": "R224 upmeta", "type": "openai",
+            "base_url": base, "api_keys": ["pk"], "models": j["models"],
+            "extra": {"model_context_length": {"up-both": 999},
+                      "model_max_output_tokens": {"up-both": 111, "up-plain": 222},
+                      "model_upstream_meta": {"up-both": {"context_length": 1}}}})
+        assert rr.status_code == 200, rr.text
+        p = _prov("r224p")
+        assert p["extra"]["model_upstream_meta"] == snap_exp, "载荷里的 model_upstream_meta 应被忽略（沿用已存快照）"
+        data = {x["id"]: x for x in client.get("/v1/models", headers=bh).json()["data"]}
+        a = data["r224p/up-both"]
+        assert a["context_length"] == 999, a          # 自定义 999 > 上游 262144
+        assert a["max_output_tokens"] == 111, a       # 自定义 111 > 上游 32768
+        pl = data["r224p/up-plain"]
+        assert pl["max_output_tokens"] == 222 and "context_length" not in pl, pl  # 自定义补上游没有的字段
+        o = data["r224p/up-out-only"]
+        assert o["max_output_tokens"] == 16384, o     # 未自定义的字段仍透传上游
+
+        # 5) 聚合：context_length / max_output_tokens 取各可解析条目合成值的 min；任一条目缺值则键缺席
+        rq = client.post("/api/providers/r224q/refresh-models", headers=hdr)
+        assert rq.status_code == 200, rq.text
+        rrq = client.post("/api/providers", headers=hdr, json={
+            "platform": "r224q", "name": "R224 upmeta", "type": "openai",
+            "base_url": base, "api_keys": ["pk"], "models": j["models"],
+            "extra": {"model_max_output_tokens": {"up-both": 5000}}})
+        assert rrq.status_code == 200, rrq.text
+        ra = client.post("/api/aggregates", headers=hdr,
+                         json={"name": "r224agg", "entries": ["r224p/up-both", "r224q/up-both"]})
+        assert ra.status_code == 200, ra.text
+        try:
+            data = {x["id"]: x for x in client.get("/v1/models", headers=bh).json()["data"]}
+            ag = data["r224agg"]
+            assert ag["context_length"] == 999, ag        # min(999, 262144)
+            assert ag["max_output_tokens"] == 111, ag     # min(111, 5000)
+            single = client.get("/v1/models/r224agg", headers=bh).json()
+            assert single["context_length"] == 999 and single["max_output_tokens"] == 111, single
+        finally:
+            client.delete("/api/aggregates/r224agg", headers=hdr)
+        # 混合：up-out-only 无窗口 → 聚合 context_length 缺席；max_output_tokens 仍可取 min(111, 16384)
+        rmix = client.post("/api/aggregates", headers=hdr,
+                           json={"name": "r224mix", "entries": ["r224p/up-both", "r224p/up-out-only"]})
+        assert rmix.status_code == 200, rmix.text
+        # 全缺：up-in-only 无窗口无输出上限 → 两个键都缺席
+        rnone = client.post("/api/aggregates", headers=hdr,
+                            json={"name": "r224none", "entries": ["r224p/up-both", "r224p/up-in-only"]})
+        assert rnone.status_code == 200, rnone.text
+        try:
+            data = {x["id"]: x for x in client.get("/v1/models", headers=bh).json()["data"]}
+            mix = data["r224mix"]
+            assert "context_length" not in mix, mix
+            assert mix["max_output_tokens"] == 111, mix
+            none = data["r224none"]
+            assert "context_length" not in none and "max_output_tokens" not in none, none
+        finally:
+            client.delete("/api/aggregates/r224mix", headers=hdr)
+            client.delete("/api/aggregates/r224none", headers=hdr)
+
+        # 6) 前端结构锚点
+        root = Path(__file__).resolve().parent.parent
+        chat = (root / "app" / "static" / "chat.html").read_text(encoding="utf-8")
+        for anchor in ('id="gateMeta"', 'id="tbMeta"', "function fmtTok(", "function metaText(",
+                       "function renderMeta(", "max_output_tokens", "context_length",
+                       "modelMeta = _mm", "renderMeta();"):
+            assert anchor in chat, f"chat.html 缺 R224 meta 展示锚点 {anchor!r}"
+        idx = (root / "app" / "static" / "index.html").read_text(encoding="utf-8")
+        for anchor in ("ctxPh", "跟随上游", "上游声明快照", "_extraWithoutMeta",
+                       "v2.2.7 R224：刷新「上下文大小」列占位提示"):
+            assert anchor in idx, f"index.html 缺 R224 锚点 {anchor!r}"
+        assert "S.editCtx[name] = String(_v)" not in idx, "R215 自动预填已撤（留空 = 跟随上游）"
+    finally:
+        client.delete("/api/providers/r224p", headers=hdr)
+        client.delete("/api/providers/r224q", headers=hdr)

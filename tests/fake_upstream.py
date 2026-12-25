@@ -86,6 +86,24 @@ async def models_ctxmeta():
     ]}
 
 
+# v2.2.7 R224：上游 /models 条目自带的模型元数据（窗口 + 输出上限）——relay 抓取为
+# extra.model_upstream_meta 快照，/v1/models 对未自定义的模型透传：
+# up-both 两个顶层键 / up-out-only max_completion_tokens 字符串 / up-or OpenRouter 形态
+# top_provider.max_completion_tokens / up-in-only 只有输入/输出旧键（max_tokens 不抓）/
+# up-plain 无字段 / up-bad 非法值不抓
+@app.get("/upmeta/v1/models")
+async def models_upmeta():
+    return {"object": "list", "data": [
+        {"id": "up-both", "context_length": 262144, "max_output_tokens": 32768},
+        {"id": "up-out-only", "max_completion_tokens": "16384"},
+        {"id": "up-or", "context_length": 131072,
+         "top_provider": {"max_completion_tokens": 8192}},
+        {"id": "up-in-only", "max_input_tokens": 999999, "max_tokens": 4096},
+        {"id": "up-plain"},
+        {"id": "up-bad", "max_output_tokens": "nope"},
+    ]}
+
+
 @app.post("/x401/v1/chat/completions")
 async def chat_x401():
     return JSONResponse(status_code=401, content={

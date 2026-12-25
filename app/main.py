@@ -877,6 +877,9 @@ async def list_models(request: Request):
             agg_ctx = reg.aggregate_context_length(ag["name"])
             if agg_ctx:
                 item["context_length"] = agg_ctx
+            agg_out = reg.aggregate_max_output_tokens(ag["name"])   # v2.2.7 R224：聚合输出上限 = 条目 MIN
+            if agg_out:
+                item["max_output_tokens"] = agg_out
             items.append(item)
     # v1.2.0 模型绑定：带绑定的 key 只列白名单内的名称（id/model 任一形式命中即保留）
     allowed = user.get("_key_models")
@@ -896,6 +899,8 @@ async def list_models(request: Request):
         obj = {"id": it["id"], "object": "model", "created": now, "owned_by": it["platform"]}
         if "context_length" in it:
             obj["context_length"] = it["context_length"]
+        if "max_output_tokens" in it:
+            obj["max_output_tokens"] = it["max_output_tokens"]   # v2.2.7 R224：输出上限（自定义 > 上游声明）
         if "model_kind" in it:
             obj["model_kind"] = it["model_kind"]   # v2.2.5 R220：客户端据此识别 live/生成类（live 走 /v1/live）
         data.append(obj)
@@ -931,6 +936,8 @@ async def get_model(model_id: str, request: Request):
                    "created": int(time.time()), "owned_by": it["platform"]}
             if "context_length" in it:
                 obj["context_length"] = it["context_length"]
+            if "max_output_tokens" in it:
+                obj["max_output_tokens"] = it["max_output_tokens"]   # v2.2.7 R224
             if "model_kind" in it:
                 obj["model_kind"] = it["model_kind"]   # v2.2.5 R220
             return JSONResponse(content=obj)
@@ -941,6 +948,9 @@ async def get_model(model_id: str, request: Request):
         ctx = reg.aggregate_context_length(model_id)
         if ctx:
             obj["context_length"] = ctx
+        agg_out = reg.aggregate_max_output_tokens(model_id)   # v2.2.7 R224
+        if agg_out:
+            obj["max_output_tokens"] = agg_out
         return JSONResponse(content=obj)
     return error_response("openai", 404, f"没有模型 {model_id}", "model_not_found")
 

@@ -41,6 +41,8 @@
   .ghint{font-size:12px;color:var(--muted);margin-top:6px;min-height:15px}
   .ghint.err{color:var(--err)}
   .ghint.ok{color:var(--ok)}
+  .gmeta{font-size:11.5px;color:var(--muted);margin-top:5px;min-height:15px;line-height:15px;
+         white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   #btnStart{width:100%;margin-top:16px;background:var(--accent);color:#fff;border:0;border-radius:9px;
             padding:11px;font-size:14px;font-weight:600;cursor:pointer}
   #btnStart:hover{filter:brightness(1.1)}
@@ -62,6 +64,7 @@
   #modelSel{max-width:300px;min-width:120px;background:var(--panel2);color:var(--fg);border:1px solid var(--border);
             border-radius:8px;padding:5px 8px;font-size:12.5px;outline:none}
   #modelSel:focus{border-color:var(--accent)}
+  .tbmeta{font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
   .tb-r{display:flex;gap:6px;flex:none}
   .tbtn{background:transparent;border:1px solid var(--border);color:var(--muted);border-radius:8px;
         padding:5px 11px;font-size:12.5px;cursor:pointer}
@@ -143,6 +146,7 @@
     <div class="ghint" id="keyHint"></div>
     <label>模型（贴 key 后自动拉取本租户绑定的 chat 模型）</label>
     <select id="modelGateSel"><option value="">— 填 key 后自动拉取 —</option></select>
+    <div class="gmeta" id="gateMeta"></div>
     <div class="gfoot"><span>API 基址：<b id="baseEcho">按本页地址自动推导</b></span></div>
     <button id="btnStart" disabled>开始对话</button>
   </div>
@@ -154,6 +158,7 @@
     <div class="tb-l">
       <span class="tb-brand">llmrelay <span>· Chat</span></span>
       <select id="modelSel" title="切换模型（切换即新会话）"><option value="">— 选择模型 —</option></select>
+      <span class="tbmeta" id="tbMeta"></span>
     </div>
     <div class="tb-r">
       <button class="tbtn" id="btnNew">＋ 新会话</button>
@@ -264,6 +269,7 @@
   // gate 卡片下拉（modelGateSel）与顶栏下拉（modelSel）同步填充：
   // 卡片 = 「贴 key → 直接能下拉选」，顶栏 = 「对话中切模型」
   let models = [];
+  let modelMeta = {};   // v2.2.7 R224：模型 id -> /v1/models 条目（context_length / max_output_tokens 等 meta）
   function fillModelSelects(state){
     const want = new URLSearchParams(location.search).get("model") ||
                  localStorage.getItem(LS.model) || models[0] || "";
@@ -276,6 +282,7 @@
       models.map(id => `<option${id === val ? " selected" : ""}>${escH(id)}</option>`).join("");
     ["modelSel", "modelGateSel"].forEach(id => { const s = $(id); s.innerHTML = opts; s.value = val; });
     updateStart();
+    renderMeta();
   }
   async function refreshModels(){
     const key = keyNow();
@@ -290,8 +297,11 @@
       }
       const j = await r.json();
       const seen = new Set();
+      const _mm = {};
       models = (j.data || []).filter(m => !m.model_kind || m.model_kind === "normal")
-        .map(m => m.id).filter(id => !seen.has(id) && seen.add(id));
+        .map(m => { _mm[m.id] = m; return m.id; })
+        .filter(id => !seen.has(id) && seen.add(id));
+      modelMeta = _mm;
       fillModelSelects("ok");
       if(!models.length) hint("该租户暂无 chat 型模型（在控制台先接入一个 chat 模型）", true);
       else hint(models.length + " 个 chat 模型就绪", false);
@@ -332,6 +342,28 @@
     if(demoOk) await refreshModels();
     updateStart();
   }
+  // ---- v2.2.7 R224：所选模型 meta 小字（上下文窗口 / 最大输出） ----
+  // 数据源 = /v1/models 条目的 context_length / max_output_tokens（服务端已按「操作员自定义 > 上游声明」合成）；
+  // 没有的字段不显示，整行无内容时留空。
+  function fmtTok(n){
+    n = Number(n) || 0;
+    if(!(n > 0)) return "";
+    if(n >= 1000000){ return String(Math.round(n / 100000) / 10).replace(/\.0$/, "") + "M"; }
+    if(n >= 1000) return Math.round(n / 1000) + "K";
+    return String(n);
+  }
+  function metaText(id){
+    const m = modelMeta[id] || {};
+    const parts = [];
+    if(m.context_length > 0) parts.push("上下文 " + fmtTok(m.context_length));
+    if(m.max_output_tokens > 0) parts.push("最大输出 " + fmtTok(m.max_output_tokens));
+    return parts.join(" · ");
+  }
+  function renderMeta(){
+    $("gateMeta").textContent = metaText($("modelGateSel").value || "");
+    $("tbMeta").textContent = metaText($("modelSel").value || "");
+  }
+  $("modelGateSel").addEventListener("change", renderMeta);
   function updateStart(){ $("btnStart").disabled = !$("modelGateSel").value; }
   function hint(msg, isErr){
     const h = $("keyHint");
@@ -463,6 +495,7 @@
     localStorage.setItem(LS.model, v);
     $("modelGateSel").value = v;        // 回填 gate 卡片下拉（再回 gate 时保持一致）
     if(turns.length) newSession();      // 切模型即新会话
+    renderMeta();
     updateSend();
   });
   $("sugs").addEventListener("click", e => {
@@ -501,6 +534,7 @@
   function enterChat(){
     localStorage.setItem(LS.model, $("modelGateSel").value);
     $("modelSel").value = $("modelGateSel").value;
+    renderMeta();
     $("gate").classList.add("hidden");
     $("chat").hidden = false;
     updateSend();

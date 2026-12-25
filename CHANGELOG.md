@@ -4,6 +4,13 @@
 
 ## [2.2.7] - 2026-12-24
 
+### 新增：模型元数据透传（上游声明）+ demo Chat 页展示所选模型上下文/输出上限（R224）
+- 动机：用户定案（2026-12-25）——「chat 页面能获取显示所选择模型的最大上下文大小、最大 token 等 meta 数据」。取值优先级三级：**上游 /models 声明了、且没按模型自定义 → 直接透传显示上游参数；上游没有、且没自定义 → 显示为空（字段缺席）；上游有但按模型自定义了 → 显示自定义参数**
+- 现语义：拉模型时（列表工具栏「拉模型」`POST /api/providers/{platform}/refresh-models` 与编辑弹窗「拉模型」`GET /api/providers/{platform}/available-models`）把上游 `/models` 条目声明的元数据落盘为 `extra.model_upstream_meta` 快照（`{上游模型名: {"context_length": N, "max_output_tokens": M}}`）：窗口键 `context_length` / `max_context_tokens`（R215 口径），输出上限键 `max_output_tokens` / `max_completion_tokens` / OpenRouter 形态 `top_provider.max_completion_tokens`（与窗口分开抓——上限≠窗口，R183 教训）；非法/非正/旧式 `max_tokens` 一律不抓。`/v1/models`（列表 + 单查 OpenAI 形状）按「操作员自定义（`extra.model_context_length` / `extra.model_max_output_tokens`）> 上游声明快照 > 空（键缺席，不返回 0）」合成 `context_length` / `max_output_tokens`；快照由 relay 自动维护（平台保存载荷里的 `model_upstream_meta` 被忽略——沿用已存快照并按当前模型清单收窄，删模型不留陈旧条目，租户文件热加载 ≤5s）。聚合模型两个字段都取各可解析条目合成值的 MIN（R216 安全下界口径，任一条目缺值则键缺席）。demo Chat 页（`/demo/chat`）key 门模型下拉下 + 对话顶栏模型下拉旁各加一行小字 meta（如 `上下文 128K · 最大输出 33K`，没有的字段不显示），切模型联动；控制台「上下文大小」列语义改为：**留空 = 跟随上游声明**（输入框 placeholder 显示上游声明值；R215 的自动预填撤销），填了 = 自定义覆盖；`model_upstream_meta` 不放进「高级配置 JSON」文本框（relay 维护键，手改无效）
+- 行为变更提醒：R215 时代「拉模型」勾选模型会把上游窗口值自动预填进「上下文大小」列（保存即落成自定义）——本版起不再预填（留空 = 跟随上游，上游声明变化后重拉即刷新）；已保存的自定义列值不受影响、仍优先；未配置也没有上游声明的模型，`/v1/models` 仍不带这两个键（客户端行为不变）
+- 改动面：`app/registry.py`（`_OUT_META_KEYS` + `fetch_models_meta` 改三返回值；`upstream_meta` / `_upstream_meta_int` / `_resolved_context_length` / `_resolved_max_output_tokens`；`model_index` 用合成值 + 输出上限；`_aggregate_min` + `aggregate_max_output_tokens`；`set_upstream_meta` + `_prune_stale_upstream_meta` + `set_models` 收窄钩子）+ `app/admin.py`（refresh-models / available-models 同次抓取落快照 + 返回 `model_output`；平台保存忽略载荷快照并按清单收窄）+ `app/main.py`（`/v1/models` 列表与单查输出 `max_output_tokens`、聚合 MIN）+ `app/static/chat.html`（`gateMeta` / `tbMeta` meta 小字 + `fmtTok` / `metaText` / `renderMeta`）+ `app/static/index.html`（上下文列 placeholder 化、去自动预填；`_extraWithoutMeta` 隐藏 relay 维护键；标签说明同步）+ `README.md`（模型详情字段 + `model_upstream_meta` 说明）+ `tests/fake_upstream.py`（`/upmeta/v1/models` 六种上游声明形态）
+- 回归测试 R224（`test_r224_model_meta_passthrough`：available-models / refresh-models 快照落盘形状（不写自定义列）；`/v1/models` 列表+单查上游透传、没声明字段键缺席、`max_tokens` 不抓；自定义覆盖（上下文 999 / 输出 111）+ 载荷 `model_upstream_meta` 被忽略、已存快照收窄保留；自定义补上游没有的字段；聚合 MIN（999 / 111）+ 混合缺值缺席 + 全缺缺席；chat.html / index.html 结构锚点 + R215 预填撤除负断言；test_r215 锚点同步 R224 语义）；hermetic 全量 198 过 + 7 PG skip（N=205）
+
 ## [2.2.6] - 2026-12-21
 
 ### 新增：demo 参考客户端页开关 + 控制台 Demo 入口 + Chat/Live 参考客户端（R222）

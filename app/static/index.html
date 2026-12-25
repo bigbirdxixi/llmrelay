@@ -1523,11 +1523,11 @@ async function editProvider(platform){
         <input id="f_manualmodel" placeholder="手动输入模型名" style="width:150px;padding:6px 8px;font-size:12.5px">
         <button class="btn sm" onclick="addManualModel()">＋添加</button>
       </div></div>
-    <div class="field"><label>模型级设置：<br>「类型」选生成类/embedding（图像/视频/音频/embedding）后走 /v1/images /v1/videos /v1/audio /v1/embeddings 透传，聊天端点调它会 400 指路<br>「别名」自动写入 model_map；点 × 删除该模型（其价格规则绑定一并清掉）<br>「上下文大小」填该模型上游可接收的最大 token 窗口（正整数），relay 经 /v1/models 的 context_length 暴露给客户端；留空 = 不暴露（'*' 通配兜底在高级 JSON 维护）；「拉模型」添加时若上游 /models 声明了窗口会自动预填（可改/可清，最终以列为准）<br>「价格规则」在 设置 → 价格规则 维护：选中后成功调用按该规则计费，不选 = 免费只统计消费<br>「思考模式」默认跟随客户端；选「关闭」才会改上游请求（「关闭写法」手选实发字段，默认自动解析，悬停该下拉框可见解析结果）<br>列表第一排为列头（模型名/模型类型/别名/上下文大小/价格规则/思考模式/关闭写法），表头不随列表滚动</label>
+    <div class="field"><label>模型级设置：<br>「类型」选生成类/embedding（图像/视频/音频/embedding）后走 /v1/images /v1/videos /v1/audio /v1/embeddings 透传，聊天端点调它会 400 指路<br>「别名」自动写入 model_map；点 × 删除该模型（其价格规则绑定一并清掉）<br>「上下文大小」填该模型上游可接收的最大 token 窗口（正整数），relay 经 /v1/models 的 context_length 暴露给客户端；留空 = 跟随上游声明（拉模型抓取上游 /models 声明的窗口：声明了则透传、没声明则不暴露）；填了 = 自定义覆盖上游（'*' 通配兜底在高级 JSON 维护）<br>「价格规则」在 设置 → 价格规则 维护：选中后成功调用按该规则计费，不选 = 免费只统计消费<br>「思考模式」默认跟随客户端；选「关闭」才会改上游请求（「关闭写法」手选实发字段，默认自动解析，悬停该下拉框可见解析结果）<br>列表第一排为列头（模型名/模型类型/别名/上下文大小/价格规则/思考模式/关闭写法），表头不随列表滚动</label>
       <div id="f_modelrows" class="modelrows"></div>
     </div>
-    <div class="field"><div class="lblrow"><label>高级配置 JSON（可选：headers / chat_path / default_max_tokens 等；model_map 由「别名」列、model_kind 由「类型」列、model_context_length 由「上下文大小」列自动生成（仅 '*' 通配兜底在此手写），不必手写）</label><button class="btn sm" onclick="copyExtraJson()" title="复制文本框中的 JSON 到剪贴板">复制</button></div>
-      <textarea id="f_extra" rows="8" class="mono">${esc(JSON.stringify((p && p.extra) || {}, null, 2))}</textarea></div>
+    <div class="field"><div class="lblrow"><label>高级配置 JSON（可选：headers / chat_path / default_max_tokens 等；model_map 由「别名」列、model_kind 由「类型」列、model_context_length 由「上下文大小」列自动生成（仅 '*' 通配兜底在此手写），不必手写；model_upstream_meta 由 relay 拉模型时自动维护（上游声明快照，手改无效），不在此显示）</label><button class="btn sm" onclick="copyExtraJson()" title="复制文本框中的 JSON 到剪贴板">复制</button></div>
+      <textarea id="f_extra" rows="8" class="mono">${esc(JSON.stringify(_extraWithoutMeta((p && p.extra) || {}), null, 2))}</textarea></div>
     <div class="row" style="justify-content:flex-end">
       <button class="btn" onclick="closeModal()">取消</button>
       <button class="btn primary" onclick="saveProvider(${p ? "'" + esc(p.platform) + "'" : "null"})">保存</button>
@@ -1657,6 +1657,14 @@ const OFF_FIELDS = [["auto","自动（按平台，同 Hermes）"],
                     ["chat_template","chat_template_kwargs"],
                     ["none","不注入字段"]];
 
+/* v2.2.7 R224：extra.model_upstream_meta 是 relay 自动维护的上游声明快照（拉模型写入；平台保存以
+   服务端已存快照为准，手改无效）——不放进「高级配置 JSON」文本框，其余 extra 键原样显示 */
+function _extraWithoutMeta(e){
+  const o = Object.assign({}, e || {});
+  delete o.model_upstream_meta;
+  return o;
+}
+
 function _modalExtra(){
   try { const raw = $("#f_extra").value.trim(); return raw ? JSON.parse(raw) : {}; }
   catch(e){ return null; }
@@ -1732,6 +1740,8 @@ function renderModelReasoning(){
       .concat((S.pricingRules || []).map(n => [n, n]))
       .map(([v,l]) => `<option value="${esc(v)}" ${(S.editRule[m] || "") === v ? "selected" : ""}>${esc(l)}</option>`).join("");
     const ruleSel = `<select class="mprule" title="${k === "live" ? "价格规则：Live 实时对话按此规则原样计费（同 chat 5 字段口径，会话结束结算）——token 数取上游 usageMetadata → 输入/输出/缓存费，会话时长 → 秒费，每次会话 → 请求费；填了哪几项就按哪几项算，未选/全 0 = 免费只统计（设置 → 价格规则 维护）" : "价格规则：选中后该模型的成功调用按此规则的五项价格计费（设置 → 价格规则 维护）"}" onchange="ruleChanged(this)">${rulOpts}</select>`;
+    const _upCtx = parseInt((((S.availCtx || {})[S.editingPlatform]) || {})[m], 10);
+    const ctxPh = (_upCtx > 0) ? ("上游 " + _upCtx) : "跟随上游";
     return `<div class="mrow" data-model="${esc(m)}">
       <button class="mdel" title="删除这个模型（连同其价格规则绑定）" onclick="delModel('${esc(m)}')">×</button>
       <div class="mbody">
@@ -1739,8 +1749,8 @@ function renderModelReasoning(){
           <span class="mono mname" title="${esc(m)}">${esc(m)}</span>
           <select class="mkd" title="模型类型：选生成类/embedding 后走 /v1/images /v1/videos /v1/audio /v1/embeddings 端点转发（chat 端点会 400 指路）" onchange="kindChanged(this)">${kopts}</select>
           <input class="mal" placeholder="别名（可选）" value="${esc(S.editAlias[m] || "")}" onchange="aliasChanged(this)"/>
-          <input class="mctx" type="number" min="1" step="1" inputmode="numeric" placeholder="如 512000" value="${esc(S.editCtx[m] != null ? S.editCtx[m] : "")}"
-            title="上下文大小：该模型上游可接收的最大 token 窗口；relay 经 /v1/models 的 context_length 暴露给客户端（Hermes 等据此免探测）。填正整数；留空 = 不暴露。'*' 通配兜底在下方高级 JSON 维护"
+          <input class="mctx" type="number" min="1" step="1" inputmode="numeric" placeholder="${ctxPh}" value="${esc(S.editCtx[m] != null ? S.editCtx[m] : "")}"
+            title="上下文大小：该模型上游可接收的最大 token 窗口；relay 经 /v1/models 的 context_length 暴露给客户端（Hermes 等据此免探测）。填正整数 = 自定义（覆盖上游声明）；留空 = 跟随上游声明（拉模型抓取上游 /models 声明的窗口，声明了则透传、没声明则不暴露）。'*' 通配兜底在下方高级 JSON 维护"
             onchange="ctxChanged(this)"/>
           <div class="mprs">${ruleSel}</div>
           <select class="mrs" ${k ? "disabled" : ""} onchange="syncRowField(this)">${opts}</select>
@@ -1802,6 +1812,7 @@ async function fetchAvailableModels(force){
     S.availCtx[platform] = (r.model_context && typeof r.model_context === "object") ? r.model_context : {};
     S.availFetched = true;
     buildAddOptions();
+    renderModelReasoning();     // v2.2.7 R224：刷新「上下文大小」列占位提示（上游声明值 placeholder）
     toast("拉取到 " + r.count + " 个模型", "ok");
   }catch(e){
     if(_availList[platform] && !force) return;   // 拉失败但下拉里还有旧列表，不打扰
@@ -1814,13 +1825,8 @@ function addModel(name){
   if(!name) return;
   if(S.editModels.indexOf(name) >= 0) return;
   S.editModels.push(name);
-  // v2.2.4 R215：拉模型添加时预填上下文大小列——上游 /models 声明了窗口（availCtx 缓存）且列尚未显式填值才预填，
-  // 不覆盖操作员已填的值；预填只是建议，保存前仍可改/可清（R214 列权威不变）
-  if(!S.editCtx[name]){
-    const _mc = (S.availCtx && S.availCtx[S.editingPlatform]) || {};
-    const _v = _mc[name];
-    if(_v != null && parseInt(_v, 10) > 0) S.editCtx[name] = String(_v);
-  }
+  // v2.2.7 R224：拉模型添加不再把上游窗口预填进「上下文大小」列——留空 = 跟随上游声明透传
+  // （/v1/models 用 extra.model_upstream_meta 快照），填了 = 自定义覆盖；上游声明值只作 placeholder 提示
   buildAddOptions();
   renderModelReasoning();
 }
@@ -1895,7 +1901,7 @@ function applyPreset(platform){
   { const _cl = (x.extra || {}).model_context_length;
     if (_cl && typeof _cl === "object")
       for (const m of S.editModels) if (_cl[m] != null && String(_cl[m]) !== "") S.editCtx[m] = String(_cl[m]); }
-  $("#f_extra").value = JSON.stringify(x.extra || {}, null, 2);
+  $("#f_extra").value = JSON.stringify(_extraWithoutMeta(x.extra || {}), null, 2);
   renderModelReasoning();
   if(x.thinking_off && x.thinking_off !== "auto"){
     document.querySelectorAll("#f_modelrows select.mrf").forEach(s => { s.value = x.thinking_off; });
@@ -1965,7 +1971,8 @@ async function saveProvider(platform){
   extra.model_pricing_rule = {};
   for (const m of S.editModels) if (S.editRule[m]) extra.model_pricing_rule[m] = S.editRule[m];
   if(!Object.keys(extra.model_pricing_rule).length) delete extra.model_pricing_rule;
-  // v2.2.4 R214：上下文大小列（extra.model_context_length）——列即权威：当前模型逐条取列值（正整数，空=不暴露），
+  // v2.2.4 R214：上下文大小列（extra.model_context_length）——列即权威：当前模型逐条取列值（正整数 = 自定义覆盖），
+  // 空 = 不写自定义（R224：/v1/models 回落上游声明快照 extra.model_upstream_meta，没声明则不暴露），
   // 已删模型不留陈旧条目（同 model_kind 体例）；'*' 通配兜底列无法表达，从高级 JSON 原样保留
   {
     const _cl = (extra.model_context_length && typeof extra.model_context_length === "object") ? extra.model_context_length : {};

@@ -157,7 +157,7 @@ ANTHROPIC_AUTH_TOKEN=«redacted:sk-…»
 | POST | `/v1/messages` | Anthropic 协议对话，流式 / 非流式 |
 | POST | `/v1/messages/count_tokens` | Anthropic 上游代理；OpenAI 上游本地估算 |
 | GET | `/v1/models` | 聚合所有平台的模型；带 `anthropic-version` 头时返回 Anthropic 形状 |
-| GET | `/v1/models/{id}` | 单模型详情（`id` / `created` / `owned_by` / 可选 `context_length`），供客户端模型自省 |
+| GET | `/v1/models/{id}` | 单模型详情（`id` / `created` / `owned_by` / 可选 `context_length` / `max_output_tokens`），供客户端模型自省 |
 | GET | `/healthz` | 健康检查 |
 
 鉴权：`Authorization: Bearer <你的 API Key>` 或 `x-api-key: <你的 API Key>`
@@ -227,6 +227,7 @@ ANTHROPIC_AUTH_TOKEN=«redacted:sk-…»
   `inject_stream_usage`（流式时主动向上游要 usage，默认 true）、
   `model_pricing_rule`（模型→价格规则名绑定 `{上游模型: 规则名}`；在「设置 → 价格规则」维护，「编辑平台」弹窗每个模型行的「价格规则」下拉选择后自动写入；未选 = 免费只统计消费，选中成功调用按该规则计费）、
   `model_max_output_tokens`（输出上限 `{模型名: 正整数}`，可加 `"*": 正整数` 通配 / 别名继承目标模型；转发前把客户端 `max_tokens` 钳制到该上限，防上游 400）、
+  `model_upstream_meta`（**relay 自动维护，勿手写**：拉模型时把上游 `/models` 声明元数据落盘成快照 `{模型名: {"context_length": N, "max_output_tokens": M}}`；`/v1/models` 对未自定义的模型透传这两个字段，模型级自定义（`model_context_length` / `model_max_output_tokens`）优先，二者都没有则键缺席）、
   `gbn`（bool，流式 GBN 窗口重传开关，缺省只对思考档请求启用）/ `gbn_window`（重传窗口 1–5，缺省 3）/ `stream_idle_timeout`（流空闲超时秒，缺省 90）
 
 > `config/upstreams.json` 里是 key，已在 `.gitignore` 里，别提交。

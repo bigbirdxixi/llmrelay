@@ -619,6 +619,21 @@ class Registry:
                        "usable": sum(1 for r in rows if r["ok"])})
         return out
 
+    def _aggregate_min(self, name: str, getter) -> int:
+        """聚合模型的「安全下界」= 各可解析条目某元数据的最小值（R216 口径，R224 抽公用）：
+        任一可解析条目取不到值（=0）→ 返回 0（聚合不暴露该键）；解析不到的条目
+        （平台已删/模型已删）由 next_aggregate 跳过、永不路由 → 不参与。"""
+        vals: list[int] = []
+        for e in self.aggregate_entries(name):
+            r = self.resolve(e)
+            if not r:
+                continue
+            up, up_model = r
+            vals.append(getter(up, up_model))
+        if not vals or 0 in vals:
+            return 0
+        return min(vals)
+
     def aggregate_context_length(self, name: str) -> int:
         """v2.2.4 R216：聚合模型的上下文窗口 = 其各条目所路由上游「配置的窗口」的最小值。
 
@@ -626,17 +641,14 @@ class Registry:
         而调用时聚合可能路由到任一可解析条目，cap 值不得超过任何一条目的实际窗口 →
         取全部可解析条目窗口的 min。任一可解析条目未配置窗口（=0）时无法保证安全下界 →
         返回 0（聚合不暴露 context_length，客户端回落自身探测/缓存，与 R148 前行为一致）。
-        解析不到的条目（平台已删/模型已删）由 next_aggregate 跳过、永不路由 → 不参与。"""
-        wins: list[int] = []
-        for e in self.aggregate_entries(name):
-            r = self.resolve(e)
-            if not r:
-                continue
-            up, up_model = r
-            wins.append(self._context_length(up, up_model))
-        if not wins or 0 in wins:
-            return 0
-        return min(wins)
+        解析不到的条目（平台已删/模型已删）由 next_aggregate 跳过、永不路由 → 不参与。
+        v2.2.7 R224：条目取值改为「自定义 > 上游声明快照」合成值（与单模型口径一致）。"""
+        return self._aggregate_min(name, lambda up, m: self._resolved_context_length(up, m))
+
+    def aggregate_max_output_tokens(self, name: str) -> int:
+        """v2.2.7 R224：聚合模型的输出上限 = 各可解析条目「自定义 > 上游声明」合成值的最小值
+        （同 R216 安全下界口径）：任一可解析条目取不到值 → 聚合不暴露 max_output_tokens 键。"""
+        return self._aggregate_min(name, lambda up, m: self._resolved_max_output_tokens(up, m))
 
     def set_models(self, platform: str, models: list[str]) -> None:
         rows = self.raw()
@@ -650,6 +662,7 @@ class Registry:
                 # refresh 拉取只改写清单，不会动类型回填——生产反馈：google 平台 gemini-embedding-*
                 # 被探测删除后「类型」条目仍留在高级 JSON 里；UI 手动保存由前端重建 model_kind，不受影响）
                 self._prune_stale_model_kind(platform, models)
+                self._prune_stale_upstream_meta(platform, models)
                 return
         raise KeyError(platform)
 
@@ -674,6 +687,62 @@ class Registry:
                 for k in stale:
                     mk.pop(k)
                 extra["model_kind"] = mk
+                r["extra"] = extra
+                self.save(rows)
+                return
+
+    def set_upstream_meta(self, platform: str, meta: dict) -> None:
+        """v2.2.7 R224：写入上游 /models 声明的元数据快照（extra.model_upstream_meta）。
+
+        meta = {上游模型名: {"context_length": N, "max_output_tokens": M}}（只留正整数键）。
+        relay 自动维护（拉模型 / available-models 抓取时落盘；平台保存忽略载荷里的该键），
+        空映射 = 删键。操作员模型级自定义（model_context_length / model_max_output_tokens）
+        优先级更高，见 _resolved_context_length / _resolved_max_output_tokens。
+        """
+        clean: dict[str, dict] = {}
+        for m, d in (meta or {}).items():
+            if not isinstance(m, str) or not m.strip() or not isinstance(d, dict):
+                continue
+            row: dict = {}
+            for k in ("context_length", "max_output_tokens"):
+                v = _ctx_meta_value(d.get(k))
+                if v:
+                    row[k] = v
+            if row:
+                clean[m.strip()] = row
+        rows = self.raw()
+        for r in rows:
+            if r.get("platform") == platform:
+                extra = r.get("extra") or {}
+                if not isinstance(extra, dict):
+                    extra = {}
+                if clean:
+                    extra["model_upstream_meta"] = clean
+                else:
+                    extra.pop("model_upstream_meta", None)
+                r["extra"] = extra
+                self.save(rows)
+                return
+        raise KeyError(platform)
+
+    def _prune_stale_upstream_meta(self, platform: str, models: list[str]) -> None:
+        """清单收窄后清掉 extra.model_upstream_meta 里已不存在模型的条目（R150 model_kind 同体例）。"""
+        rows = self.raw()
+        for r in rows:
+            if r.get("platform") == platform:
+                extra = r.get("extra") or {}
+                if not isinstance(extra, dict):
+                    return
+                snap = extra.get("model_upstream_meta")
+                if not isinstance(snap, dict) or not snap:
+                    return
+                keep = set(models or [])
+                stale = [k for k in snap if k not in keep]
+                if not stale:
+                    return
+                for k in stale:
+                    snap.pop(k)
+                extra["model_upstream_meta"] = snap
                 r["extra"] = extra
                 self.save(rows)
                 return
@@ -835,6 +904,49 @@ class Registry:
                 return val
         return 0
 
+    @staticmethod
+    def upstream_meta(up: Upstream, model: str, target: str = "") -> dict:
+        """上游 /models 声明的元数据快照（v2.2.7 R224）：extra.model_upstream_meta =
+        {"上游真实模型名": {"context_length": 524288, "max_output_tokens": 65536}}。
+
+        由 relay 自动维护（拉模型 / available-models 抓取时落盘，平台保存忽略手改），
+        精确模型名优先，其次别名指向的真实模型名；匹配不到返回 {}（= 上游没声明）。
+        """
+        snap = ((up.extra or {}).get("model_upstream_meta")) or {}
+        if not isinstance(snap, dict):
+            return {}
+        for key in (model, target):
+            if not key:
+                continue
+            val = snap.get(key)
+            if isinstance(val, dict):
+                return val
+        return {}
+
+    @classmethod
+    def _upstream_meta_int(cls, up: Upstream, model: str, target: str, field: str) -> int:
+        """快照里某字段的正整数取值（缺失 / 非正 / 非数值 -> 0 = 上游没声明）。"""
+        raw = cls.upstream_meta(up, model, target).get(field)
+        try:
+            val = int(raw) if isinstance(raw, (int, float)) else int(str(raw).strip())
+        except (TypeError, ValueError):
+            return 0
+        return val if val > 0 else 0
+
+    @classmethod
+    def _resolved_context_length(cls, up: Upstream, model: str, target: str = "") -> int:
+        """上下文窗口「自定义 > 上游声明」合成值（v2.2.7 R224）：extra.model_context_length
+        优先；没自定义则用上游 /models 声明快照；都没有 = 0（/v1/models 不暴露该键）。"""
+        return cls._context_length(up, model, target) or cls._upstream_meta_int(
+            up, model, target, "context_length")
+
+    @classmethod
+    def _resolved_max_output_tokens(cls, up: Upstream, model: str, target: str = "") -> int:
+        """输出上限「自定义 > 上游声明」合成值（v2.2.7 R224）：extra.model_max_output_tokens
+        优先；没自定义则用上游 /models 声明快照；都没有 = 0（不暴露）。"""
+        return cls.max_output_tokens(up, model, target) or cls._upstream_meta_int(
+            up, model, target, "max_output_tokens")
+
     def model_index(self) -> list[dict]:
         out: list[dict] = []
         for up in self.upstreams:
@@ -843,9 +955,12 @@ class Registry:
                 item = {"id": f"{up.platform}/{m}", "platform": up.platform,
                         "provider_name": up.label, "model": m,
                         "type": up.type, "enabled": usable}
-                ctx = self._context_length(up, m)
+                ctx = self._resolved_context_length(up, m)
                 if ctx:
                     item["context_length"] = ctx
+                out_cap = self._resolved_max_output_tokens(up, m)
+                if out_cap:
+                    item["max_output_tokens"] = out_cap
                 kind = ((up.extra or {}).get("model_kind") or {}).get(m)
                 if kind:
                     item["model_kind"] = kind
@@ -856,9 +971,12 @@ class Registry:
                 item = {"id": f"{up.platform}/{alias}", "platform": up.platform,
                         "provider_name": up.label, "model": alias, "maps_to": target,
                         "type": up.type, "enabled": usable}
-                ctx = self._context_length(up, alias, target)
+                ctx = self._resolved_context_length(up, alias, target)
                 if ctx:
                     item["context_length"] = ctx
+                out_cap = self._resolved_max_output_tokens(up, alias, target)
+                if out_cap:
+                    item["max_output_tokens"] = out_cap
                 kind = ((up.extra or {}).get("model_kind") or {}).get(target)
                 if kind:
                     item["model_kind"] = kind
@@ -999,7 +1117,7 @@ class Registry:
 
 async def fetch_models(up: Upstream, client: httpx.AsyncClient) -> list[str]:
     """拉取上游模型列表（仅名字）。失败抛 httpx.HTTPError / ValueError。"""
-    names, _ = await fetch_models_meta(up, client)
+    names, _ctx, _out = await fetch_models_meta(up, client)
     return names
 
 
@@ -1007,6 +1125,10 @@ async def fetch_models(up: Upstream, client: httpx.AsyncClient) -> list[str]:
 # max_input_tokens / max_tokens 是输入/输出上限（R183 教训：上限≠窗口），永不抓取，
 # 防止把输出上限误填进「上下文大小」列（会误导客户端 overflow recovery）。
 _CTX_META_KEYS = ("context_length", "max_context_tokens")
+
+# v2.2.7 R224：上游 /models 条目可携带的「输出上限」字段（与窗口分开抓、分开存：上限≠窗口）。
+# 顶层 max_output_tokens / max_completion_tokens；OpenRouter 形态在 top_provider.max_completion_tokens。
+_OUT_META_KEYS = ("max_output_tokens", "max_completion_tokens")
 
 
 def _ctx_meta_value(raw) -> int:
@@ -1021,13 +1143,16 @@ def _ctx_meta_value(raw) -> int:
     return 0
 
 
-async def fetch_models_meta(up: Upstream, client: httpx.AsyncClient) -> tuple[list[str], dict[str, int]]:
-    """拉取上游模型列表 + 上下文窗口元数据（v2.2.4 R215）。失败抛 httpx.HTTPError / ValueError。
+async def fetch_models_meta(up: Upstream, client: httpx.AsyncClient) -> tuple[list[str], dict[str, int], dict[str, int]]:
+    """拉取上游模型列表 + 元数据（v2.2.4 R215 窗口；v2.2.7 R224 输出上限）。失败抛 httpx.HTTPError / ValueError。
 
-    返回 (names, model_context)：
+    返回 (names, model_context, model_output)：
     - names：裸模型名（与 fetch_models 完全一致，OpenAI 型剥 models/ 前缀）
-    - model_context：条目自带窗口值（context_length / max_context_tokens 为正整数才抓），
-      UI「拉模型」添加时用它预填「上下文大小」列（R214 列仍是权威：操作员可改/可清）
+    - model_context：条目自带窗口值（context_length / max_context_tokens 为正整数才抓）
+    - model_output：条目自带输出上限（max_output_tokens / max_completion_tokens /
+      top_provider.max_completion_tokens 为正整数才抓）
+    R224：admin 端点把两者写成 extra.model_upstream_meta 快照，/v1/models 对未自定义的模型透传
+    （操作员模型级自定义优先，见 Registry._resolved_context_length / _resolved_max_output_tokens）。
     """
     key = up.api_keys[0] if up.api_keys else ""
     if up.type == "anthropic":
@@ -1042,7 +1167,8 @@ async def fetch_models_meta(up: Upstream, client: httpx.AsyncClient) -> tuple[li
     if not isinstance(items, list):
         raise ValueError("上游 /models 返回格式不认识")
     ids: list[str] = []
-    meta: dict[str, int] = {}
+    ctx: dict[str, int] = {}
+    out: dict[str, int] = {}
     for it in items:
         mid = it.get("id") if isinstance(it, dict) else str(it)
         if not mid:
@@ -1056,6 +1182,17 @@ async def fetch_models_meta(up: Upstream, client: httpx.AsyncClient) -> tuple[li
             for k in _CTX_META_KEYS:
                 v = _ctx_meta_value(it.get(k))
                 if v:
-                    meta[mid] = v
+                    ctx[mid] = v
                     break
-    return sorted(set(ids)), meta
+            for k in _OUT_META_KEYS:
+                v = _ctx_meta_value(it.get(k))
+                if v:
+                    out[mid] = v
+                    break
+            else:
+                tp = it.get("top_provider")
+                if isinstance(tp, dict):
+                    v = _ctx_meta_value(tp.get("max_completion_tokens"))
+                    if v:
+                        out[mid] = v
+    return sorted(set(ids)), ctx, out
