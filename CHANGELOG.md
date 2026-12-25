@@ -17,6 +17,12 @@
 - 改动面：`app/static/chat.html`（`.cbody`/`.side`/`.right` 两栏布局 + `#sideMeta` + `META_LABELS`/`META_ORDER`/`metaFields`/`renderSide`，`renderMeta`/boot 挂钩）
 - 回归测试 R225（`test_r225_chat_sidebar_meta`：结构锚点 + meta 原值/格式化小字锚点 + 原始 key 回显负断言（`sideKey`/`skey`/「原始 Key」零命中）+ renderSide 挂钩 ≥2 + 基本锚点保全）；hermetic 全量 199 过 + 7 PG skip（N=206）
 
+### 新增：meta 来源拆解（上游原生 / 自定义 / 最终输出）+ chat 侧栏按来源展示、顶栏去重（R226）
+- 动机：用户定案（2026-12-25）：① chat 顶栏模型下拉右侧的 meta 小字与侧栏重复，撤掉；② 左侧栏要能看出哪些 meta 来自上游平台原生声明、哪些是控制台按模型自定义的、最终输出给下游客户端是什么；③ 聚合模型同样要透传 meta（同 R216/R224 口径：各条目合成值 MIN）
+- 现语义：`/v1/models`（列表 + 单查，OpenAI 形状）每个条目新增 `meta_sources`：对 `context_length` / `max_output_tokens` 各给 `{upstream, custom, effective, source}`——`upstream` = 上游 /models 声明快照值（拉模型抓取，无则 null）、`custom` = 操作员自定义值（extra.model_context_length / model_max_output_tokens，无则 null）、`effective` = 「自定义 > 上游声明」合成值（= 条目上的 context_length / max_output_tokens，都没有则 null）、`source` = `custom` / `upstream` / null。聚合模型的 `meta_sources` 两字段各为 `{effective, source, entries}`：`entries` 逐条目（聚合条目串）列出该条目路由上游模型的来源拆解（resolved / upstream / custom / effective / source），`effective` = 各可解析条目合成值 MIN（同 R216/R224 安全下界，缺值则不暴露、source null），`source` = `aggregate_min`。registry 新增 `meta_source()` / `aggregate_meta_sources()`（合成值恒等于 `_resolved_*` 口径）。demo Chat 页：顶栏 `tbMeta` 小字撤掉（key 门卡片 `gateMeta` 保留）；左侧信息栏改为「当前模型 meta 来源（/v1/models 合成）」——每字段三行：`上游原生` / `自定义` / `最终输出`（原值 + 格式化小字，缺省显示 —），字段标题右侧来源徽章（自定义覆盖 / 上游透传 / 聚合 MIN）；聚合模型显示「聚合最终输出」+ 逐条目行（条目串 + 合成值 + 来源徽章）；另列「其他字段（/v1/models 原样）」owned_by / model_kind / object / created 等
+- 改动面：`app/registry.py`（`meta_source` + `aggregate_meta_sources` + `model_index` 条目带 `meta_sources`）+ `app/main.py`（`/v1/models` 列表/单查输出 `meta_sources`，聚合走 aggregate_meta_sources）+ `app/static/chat.html`（删 tbMeta/tbmeta CSS；侧栏 `META_FIELD_LABELS`/`META_SRC_LABELS`/`META_OTHER_ORDER`/`tokCell`/`srcTag`/`metaFields` 重写；`.skv`/`.stag` 样式）
+- 回归测试 R226（`test_r226_meta_sources`：上游透传 / 只声明一半 / 全无 的 meta_sources 形状；自定义覆盖保留 upstream 原值 + source=custom；自定义补缺字段；聚合逐条目来源 + MIN + 缺值不暴露；单查与列表一致；chat 来源拆解锚点 + 顶栏 tbMeta 撤除负断言 + gateMeta 保留；test_r224 锚点同步去 tbMeta）；hermetic 全量 200 过 + 7 PG skip（N=207）
+
 ## [2.2.6] - 2026-12-21
 
 ### 新增：demo 参考客户端页开关 + 控制台 Demo 入口 + Chat/Live 参考客户端（R222）

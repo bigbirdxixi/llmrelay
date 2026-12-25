@@ -64,7 +64,6 @@
   #modelSel{max-width:300px;min-width:120px;background:var(--panel2);color:var(--fg);border:1px solid var(--border);
             border-radius:8px;padding:5px 8px;font-size:12.5px;outline:none}
   #modelSel:focus{border-color:var(--accent)}
-  .tbmeta{font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
   .tb-r{display:flex;gap:6px;flex:none}
   .tbtn{background:transparent;border:1px solid var(--border);color:var(--muted);border-radius:8px;
         padding:5px 11px;font-size:12.5px;cursor:pointer}
@@ -73,16 +72,24 @@
   .scroll{flex:1;overflow-y:auto}
   .col{max-width:720px;margin:0 auto;padding:22px 16px 10px}
 
-  /* v2.2.7 R225：对话主界面左侧信息栏——当前模型 meta 全字段 + 原始 key 回显 */
+  /* v2.2.7 R225/R226：对话主界面左侧信息栏——当前模型 meta 来源拆解（上游原生 / 自定义 / 最终输出） */
   .cbody{display:flex;flex:1;min-height:0}
   .side{width:236px;flex:none;border-right:1px solid var(--border);background:var(--panel2);
         padding:14px 12px;overflow-y:auto}
   .sblock{margin-bottom:16px}
   .slabel{font-size:11px;color:var(--muted);margin-bottom:8px;letter-spacing:.2px}
-  .sitem{margin-bottom:10px}
-  .sitem .mk{font-size:11px;color:var(--muted);line-height:1.4}
-  .sitem .mv{font-family:var(--mono);font-size:12.5px;color:var(--fg);word-break:break-all;line-height:1.5}
-  .sitem .mv .mh{color:var(--muted);margin-left:5px;font-size:11.5px}
+  .sitem{margin-bottom:12px}
+  .sitem .mk{font-size:11px;color:var(--muted);line-height:1.5;margin-bottom:3px}
+  .skv{display:flex;justify-content:space-between;gap:8px;font-size:12px;line-height:1.65}
+  .skv .sk{color:var(--muted);white-space:nowrap}
+  .skv .sv{font-family:var(--mono);color:var(--fg);word-break:break-all;text-align:right}
+  .skv .sv i{font-style:normal;color:var(--muted);margin-left:4px;font-size:11px}
+  .skv.sub .sk{font-family:var(--mono);font-size:11px;max-width:118px;overflow:hidden;text-overflow:ellipsis}
+  .stag{display:inline-block;font-size:10px;line-height:1.5;padding:0 5px;border-radius:4px;
+        border:1px solid var(--border);color:var(--muted);vertical-align:middle}
+  .stag.custom{color:var(--warn);border-color:rgba(255,180,84,.45)}
+  .stag.upstream{color:var(--ok);border-color:rgba(61,220,132,.45)}
+  .stag.agg{color:var(--accent);border-color:rgba(79,140,255,.5)}
   .snone{font-size:12px;color:var(--muted)}
   .right{flex:1;display:flex;flex-direction:column;min-width:0}
   @media (max-width:820px){.side{display:none}}
@@ -172,7 +179,6 @@
     <div class="tb-l">
       <span class="tb-brand">llmrelay <span>· Chat</span></span>
       <select id="modelSel" title="切换模型（切换即新会话）"><option value="">— 选择模型 —</option></select>
-      <span class="tbmeta" id="tbMeta"></span>
     </div>
     <div class="tb-r">
       <button class="tbtn" id="btnNew">＋ 新会话</button>
@@ -182,7 +188,7 @@
   <div class="cbody">
     <aside class="side" id="side">
       <div class="sblock">
-        <div class="slabel">当前模型 meta（/v1/models 原样）</div>
+        <div class="slabel">当前模型 meta 来源（/v1/models 合成）</div>
         <div id="sideMeta"></div>
       </div>
     </aside>
@@ -385,35 +391,65 @@
   }
   function renderMeta(){
     $("gateMeta").textContent = metaText($("modelGateSel").value || "");
-    $("tbMeta").textContent = metaText($("modelSel").value || "");
     renderSide();
   }
-  // ---- v2.2.7 R225：对话主界面左侧信息栏——当前模型 meta 全字段（/v1/models 条目原样） ----
-  // meta 列表不做二次拉取/合成，/v1/models 返回什么就列什么（含未格式化原值 + 格式化小字）。
-  // 用户定案（2026-12-25 R225 修订）：key 不在 chat 页回显——侧栏不显示 key 明文。
-  const META_LABELS = { context_length: "上下文窗口 context_length", max_output_tokens: "最大输出 max_output_tokens",
-    model_kind: "模型类型 model_kind", owned_by: "归属 owned_by" };
-  const META_ORDER = ["context_length", "max_output_tokens", "model_kind", "owned_by", "object", "created"];
+  // ---- v2.2.7 R225/R226：对话主界面左侧信息栏——当前模型 meta 来源拆解 ----
+  // 数据源 = /v1/models 条目自带的 meta_sources（服务端合成，不做二次拉取）：
+  // 每字段给 上游原生(upstream) / 自定义(custom) / 最终输出(effective + source)；聚合模型给
+  // 「聚合 MIN」结果 + 逐条目来源。用户定案（2026-12-25）：顶栏不再重复 meta 小字、key 不回显。
+  const META_FIELD_LABELS = { context_length: "上下文窗口 context_length",
+                              max_output_tokens: "最大输出 max_output_tokens" };
+  const META_SRC_LABELS = { custom: "自定义覆盖", upstream: "上游透传", aggregate_min: "聚合 MIN" };
+  const META_OTHER_ORDER = ["owned_by", "model_kind", "object", "created"];
+  function tokCell(n){
+    if(!(Number(n) > 0)) return "—";
+    return escH(String(n)) + `<i>${escH(fmtTok(n))}</i>`;
+  }
+  function srcTag(s){
+    if(!s) return '<span class="stag">—</span>';
+    const cls = s === "custom" ? " custom" : (s === "upstream" ? " upstream" : " agg");
+    return `<span class="stag${cls}">${escH(META_SRC_LABELS[s] || s)}</span>`;
+  }
   function metaFields(id){
     const m = modelMeta[id];
-    if(!m) return [];
-    const keys = Object.keys(m).filter(k => k !== "id");
-    keys.sort((a, b) => {
-      const ia = META_ORDER.indexOf(a), ib = META_ORDER.indexOf(b);
+    if(!m) return "";
+    const ms = m.meta_sources || {};
+    let out = "";
+    for(const f of ["context_length", "max_output_tokens"]){
+      const s = ms[f] || {};
+      out += `<div class="sitem"><div class="mk">${escH(META_FIELD_LABELS[f])} ${srcTag(s.source)}</div>`;
+      if(s.entries){
+        out += `<div class="skv"><span class="sk">聚合最终输出</span><span class="sv">${tokCell(s.effective)}</span></div>`;
+        for(const e of s.entries){
+          const tg = e.resolved ? srcTag(e.source) : '<span class="stag">不可解析</span>';
+          out += `<div class="skv sub"><span class="sk" title="${escH(e.entry)}">${escH(e.entry)}</span>` +
+                 `<span class="sv">${tokCell(e.effective)} ${tg}</span></div>`;
+        }
+      }else{
+        out += `<div class="skv"><span class="sk">上游原生</span><span class="sv">${tokCell(s.upstream)}</span></div>` +
+               `<div class="skv"><span class="sk">自定义</span><span class="sv">${tokCell(s.custom)}</span></div>` +
+               `<div class="skv"><span class="sk">最终输出</span><span class="sv">${tokCell(s.effective)}</span></div>`;
+      }
+      out += `</div>`;
+    }
+    const others = Object.keys(m).filter(k => ["id", "context_length", "max_output_tokens", "meta_sources"].indexOf(k) < 0);
+    others.sort((a, b) => {
+      const ia = META_OTHER_ORDER.indexOf(a), ib = META_OTHER_ORDER.indexOf(b);
       return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
     });
-    return keys.map(k => {
-      const v = m[k];
-      const txt = (v && typeof v === "object") ? JSON.stringify(v) : String(v);
-      const h = ((k === "context_length" || k === "max_output_tokens") && Number(v) > 0) ? fmtTok(v) : "";
-      return `<div class="sitem"><div class="mk">${escH(META_LABELS[k] || k)}</div>` +
-             `<div class="mv">${escH(txt)}${h ? `<span class="mh">${escH(h)}</span>` : ""}</div></div>`;
-    });
+    if(others.length){
+      out += `<div class="sitem"><div class="mk">其他字段（/v1/models 原样）</div>` +
+        others.map(k => {
+          const v = m[k];
+          const txt = (v && typeof v === "object") ? JSON.stringify(v) : String(v);
+          return `<div class="skv"><span class="sk">${escH(k)}</span><span class="sv">${escH(txt)}</span></div>`;
+        }).join("") + `</div>`;
+    }
+    return out;
   }
   function renderSide(){
     const id = $("modelSel").value || $("modelGateSel").value || "";
-    const html = metaFields(id).join("");
-    $("sideMeta").innerHTML = html || '<div class="snone">该模型未返回 meta 字段</div>';
+    $("sideMeta").innerHTML = metaFields(id) || '<div class="snone">该模型未返回 meta 字段</div>';
   }
   $("modelGateSel").addEventListener("change", renderMeta);
   function updateStart(){ $("btnStart").disabled = !$("modelGateSel").value; }

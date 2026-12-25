@@ -7865,7 +7865,7 @@ def test_r224_model_meta_passthrough(client, hdr, upstream_port):
     - /v1/models（列表 + 单查）按「操作员自定义 > 上游声明快照」合成：都没配 = 键缺席（不返回 0）
     - 上游快照由 relay 维护：平台保存载荷里的 model_upstream_meta 被忽略（沿用已存并收窄到当前清单）
     - 聚合模型：context_length / max_output_tokens 都取各可解析条目合成值的 min，任一条目缺值则键缺席
-    - 前端锚点：chat.html meta 展示（gateMeta/tbMeta/fmtTok/metaText）；index.html 上下文列留空
+    - 前端锚点：chat.html meta 展示（gateMeta/fmtTok/metaText；顶栏 tbMeta 由 R226 撤掉）；index.html 上下文列留空
       = 跟随上游（不再自动预填 S.editCtx）、placeholder 显示上游声明值
     """
     from pathlib import Path
@@ -7985,10 +7985,12 @@ def test_r224_model_meta_passthrough(client, hdr, upstream_port):
         # 6) 前端结构锚点
         root = Path(__file__).resolve().parent.parent
         chat = (root / "app" / "static" / "chat.html").read_text(encoding="utf-8")
-        for anchor in ('id="gateMeta"', 'id="tbMeta"', "function fmtTok(", "function metaText(",
+        for anchor in ('id="gateMeta"', "function fmtTok(", "function metaText(", 
                        "function renderMeta(", "max_output_tokens", "context_length",
                        "modelMeta = _mm", "renderMeta();"):
             assert anchor in chat, f"chat.html 缺 R224 meta 展示锚点 {anchor!r}"
+        # R226 起顶栏 meta 小字（tbMeta）撤掉（侧栏已有来源拆解，不重复）；key 门卡片 gateMeta 仍在
+        assert "tbMeta" not in chat and "tbmeta" not in chat, "顶栏重复 meta 小字应已撤（R226）"
         idx = (root / "app" / "static" / "index.html").read_text(encoding="utf-8")
         for anchor in ("ctxPh", "跟随上游", "上游声明快照", "_extraWithoutMeta",
                        "v2.2.7 R224：刷新「上下文大小」列占位提示"):
@@ -7999,27 +8001,20 @@ def test_r224_model_meta_passthrough(client, hdr, upstream_port):
         client.delete("/api/providers/r224q", headers=hdr)
 
 
-
-
 # ---------------------------------------------------------------- R225 chat 页左侧信息栏（v2.2.7）
 def test_r225_chat_sidebar_meta():
     """v2.2.7 R225：demo Chat 页对话主界面左侧信息栏（用户圈注定案 2026-12-25）——
-    把所选模型从 /v1/models 拿到的 meta 值全字段列出（原值 + 格式化小字）。
-    同日用户纠偏：「原始 Key」不要在 chat 中显示 → 侧栏不回显 key（负断言守住）。
-    纯前端改版：无新接口、无请求载荷变更（tools 负断言不受影响，见 test_r222）。"""
+    左侧栏展示所选模型 meta；同日用户纠偏：「原始 Key」不要在 chat 中显示 → 侧栏不回显 key
+    （负断言守住）。R226 起侧栏内容改为 meta 来源拆解（本测试守侧栏骨架与 key 不回显）。"""
     from pathlib import Path
     chat = (Path(__file__).resolve().parent.parent / "app" / "static" / "chat.html").read_text(encoding="utf-8")
     for anchor in (
         '<aside class="side" id="side">',            # 左侧信息栏（顶栏下、对话列左）
-        'id="sideMeta"',                             # meta 全字段容器
-        "当前模型 meta（/v1/models 原样）",            # 栏目标题
-        "function metaFields(id){",                  # 逐字段渲染
+        'id="sideMeta"',                             # meta 容器
+        "function metaFields(id){",                  # 渲染函数
         "function renderSide(){",                    # 侧栏刷新入口
-        "const META_LABELS = {",                     # 字段中文标签表
-        "const META_ORDER = [",                      # 字段排序偏好
         'const m = modelMeta[id];',                  # 数据源仍为 /v1/models 条目缓存
-        '$("sideMeta").innerHTML = html ||',
-        "该模型未返回 meta 字段",                       # 无 meta 字段兜底文案
+        "该模型未返回 meta 字段",                       # 无 meta 兜底文案
         '@media (max-width:820px){.side{display:none}}',   # 窄屏隐藏
         '.cbody{display:flex;flex:1;min-height:0}',  # 两栏布局
     ):
@@ -8029,8 +8024,88 @@ def test_r225_chat_sidebar_meta():
         assert banned not in chat, f"chat.html 不应回显原始 key（R225 纠偏）：命中 {banned!r}"
     # 挂钩点：renderMeta（切模型/拉模型）+ boot 初始化
     assert chat.count("renderSide();") >= 2, "renderSide 挂钩点不足（renderMeta/boot）"
-    # 数值原值 + 格式化小字：context_length / max_output_tokens 同行带 fmtTok
-    assert 'k === "context_length" || k === "max_output_tokens"' in chat, "meta 行应带原值格式化小字"
     # 空状态/门禁/发送路径锚点仍在（防重构误删）
     for anchor in ('id="modelGateSel"', 'id="btnStart"', 'id="composer"', 'id="send"'):
         assert anchor in chat, f"chat.html 基本锚点被 R225 改版误删 {anchor!r}"
+
+
+# ---------------------------------------------------------------- R226 meta 来源拆解（v2.2.7）
+def test_r226_meta_sources(client, hdr, upstream_port):
+    """v2.2.7 R226：/v1/models 给 meta_sources 来源拆解（chat 侧栏「上游原生 / 自定义 / 最终输出」的数据源），
+    聚合模型逐条目来源 + 聚合 MIN 结果；chat 顶栏重复 meta 小字撤掉（用户定案 2026-12-25）。"""
+    from pathlib import Path
+
+    client.cookies.clear()
+    bh = {"authorization": f"Bearer {conftest._TEST_API_KEY}"}
+    base = f"http://127.0.0.1:{upstream_port}/upmeta/v1"
+    plat = "r226p"
+    agg = "r226agg"
+    r = client.post("/api/providers", headers=hdr, json={
+        "platform": plat, "name": "R226 upmeta", "type": "openai",
+        "base_url": base, "api_keys": ["pk"], "models": []})
+    assert r.status_code == 200, r.text
+    try:
+        r = client.post(f"/api/providers/{plat}/refresh-models", headers=hdr)
+        assert r.status_code == 200, r.text
+        data = {x["id"]: x for x in client.get("/v1/models", headers=bh).json()["data"]}
+        # 1) 上游透传：上游原生=快照值、自定义=None、最终输出=上游值、source=upstream
+        ms = data[f"{plat}/up-both"]["meta_sources"]
+        assert ms["context_length"] == {"upstream": 262144, "custom": None, "effective": 262144, "source": "upstream"}, ms
+        assert ms["max_output_tokens"] == {"upstream": 32768, "custom": None, "effective": 32768, "source": "upstream"}, ms
+        # 单查与列表一致
+        single = client.get(f"/v1/models/{plat}/up-both", headers=bh).json()
+        assert single["meta_sources"] == ms, single
+        # 2) 上游只声明一半：没声明的字段两个来源都 None、effective None、source None
+        ms2 = data[f"{plat}/up-out-only"]["meta_sources"]
+        assert ms2["context_length"] == {"upstream": None, "custom": None, "effective": None, "source": None}, ms2
+        assert ms2["max_output_tokens"]["source"] == "upstream", ms2
+        # 什么都没声明的模型：meta_sources 仍在（两字段全 None）——侧栏据此显示「—」
+        plain = data[f"{plat}/up-plain"]["meta_sources"]
+        assert plain["context_length"]["effective"] is None and plain["max_output_tokens"]["effective"] is None, plain
+        # 3) 自定义覆盖：custom 记自定义值，upstream 仍保留上游原值，source=custom
+        rr = client.post("/api/providers", headers=hdr, json={
+            "platform": plat, "name": "R226 upmeta", "type": "openai",
+            "base_url": base, "api_keys": ["pk"],
+            "models": ["up-bad", "up-both", "up-in-only", "up-or", "up-out-only", "up-plain"],
+            "extra": {"model_context_length": {"up-both": 999},
+                      "model_max_output_tokens": {"up-both": 111, "up-plain": 222}}})
+        assert rr.status_code == 200, rr.text
+        data = {x["id"]: x for x in client.get("/v1/models", headers=bh).json()["data"]}
+        ms = data[f"{plat}/up-both"]["meta_sources"]
+        assert ms["context_length"] == {"upstream": 262144, "custom": 999, "effective": 999, "source": "custom"}, ms
+        assert ms["max_output_tokens"] == {"upstream": 32768, "custom": 111, "effective": 111, "source": "custom"}, ms
+        assert ms["context_length"]["effective"] == data[f"{plat}/up-both"]["context_length"]
+        # 自定义补上游没有的字段（up-plain 只有自定义 max_output_tokens）
+        msp = data[f"{plat}/up-plain"]["meta_sources"]
+        assert msp["max_output_tokens"] == {"upstream": None, "custom": 222, "effective": 222, "source": "custom"}, msp
+        # 4) 聚合：逐条目来源 + 聚合 MIN（缺值条目 → 该字段聚合不暴露）
+        ra = client.post("/api/aggregates", headers=hdr,
+                         json={"name": agg, "entries": [f"{plat}/up-both", f"{plat}/up-out-only"]})
+        assert ra.status_code == 200, ra.text
+        data = {x["id"]: x for x in client.get("/v1/models", headers=bh).json()["data"]}
+        ag = data[agg]
+        assert ag["max_output_tokens"] == 111, ag              # min(111, 16384)
+        assert "context_length" not in ag, ag                  # up-out-only 没窗口 → 聚合不暴露
+        ams = ag["meta_sources"]
+        assert ams["context_length"]["effective"] is None and ams["context_length"]["source"] is None, ams
+        assert ams["max_output_tokens"]["effective"] == 111 and ams["max_output_tokens"]["source"] == "aggregate_min", ams
+        ents = ams["max_output_tokens"]["entries"]
+        assert [e["entry"] for e in ents] == [f"{plat}/up-both", f"{plat}/up-out-only"], ents
+        assert ents[0]["resolved"] is True and ents[0]["upstream"] == 32768 and ents[0]["custom"] == 111, ents[0]
+        assert ents[0]["effective"] == 111 and ents[0]["source"] == "custom", ents[0]
+        assert ents[1]["resolved"] is True and ents[1]["upstream"] == 16384 and ents[1]["custom"] is None, ents[1]
+        assert ents[1]["effective"] == 16384 and ents[1]["source"] == "upstream", ents[1]
+        s_ag = client.get(f"/v1/models/{agg}", headers=bh).json()
+        assert s_ag["meta_sources"] == ams, s_ag
+        # 5) 前端：chat 侧栏来源拆解锚点 + 顶栏 meta 小字撤掉
+        chat = (Path(__file__).resolve().parent.parent / "app" / "static" / "chat.html").read_text(encoding="utf-8")
+        for anchor in ("meta_sources", "上游原生", "最终输出", "自定义覆盖", "上游透传", "聚合 MIN",
+                       "聚合最终输出", "function tokCell(", "function srcTag(",
+                       "const META_FIELD_LABELS =", "当前模型 meta 来源（/v1/models 合成）",
+                       'id="sideMeta"'):
+            assert anchor in chat, f"chat.html 缺 R226 来源拆解锚点 {anchor!r}"
+        assert "tbMeta" not in chat and "tbmeta" not in chat, "顶栏 meta 小字应已撤（R226 用户定案）"
+        assert 'id="gateMeta"' in chat, "key 门卡片 meta 小字保留"
+    finally:
+        client.delete(f"/api/aggregates/{agg}", headers=hdr)
+        client.delete(f"/api/providers/{plat}", headers=hdr)

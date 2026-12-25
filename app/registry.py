@@ -650,6 +650,60 @@ class Registry:
         （同 R216 安全下界口径）：任一可解析条目取不到值 → 聚合不暴露 max_output_tokens 键。"""
         return self._aggregate_min(name, lambda up, m: self._resolved_max_output_tokens(up, m))
 
+    @classmethod
+    def meta_source(cls, up: Upstream, model: str, target: str = "") -> dict:
+        """v2.2.7 R226：单模型 meta 来源拆解（给 /v1/models 的 meta_sources 用，下游/自查可见）：
+
+        对 context_length / max_output_tokens 两个字段各给
+        {upstream: 上游 /models 声明快照值或 None；custom: 操作员自定义值或 None；
+         effective: 「自定义 > 上游声明」合成值或 None；source: "custom" / "upstream" / None}。
+        与 _resolved_context_length / _resolved_max_output_tokens 同一口径（合成值恒等于 effective）。
+        """
+        out: dict = {}
+        for field, custom_getter in (("context_length", cls._context_length),
+                                     ("max_output_tokens", cls.max_output_tokens)):
+            custom = int(custom_getter(up, model, target) or 0) or None
+            upstream = cls._upstream_meta_int(up, model, target, field) or None
+            if custom:
+                effective, source = custom, "custom"
+            elif upstream:
+                effective, source = upstream, "upstream"
+            else:
+                effective, source = None, None
+            out[field] = {"upstream": upstream, "custom": custom,
+                          "effective": effective, "source": source}
+        return out
+
+    def aggregate_meta_sources(self, name: str) -> dict:
+        """v2.2.7 R226：聚合模型 meta 来源拆解（同 R216/R224 安全下界口径）：
+
+        两字段各自给出 {effective, source, entries}：
+        - entries：逐条目（聚合条目串）列出该条目路由到的上游模型的来源拆解
+          （resolved=False = 条目解析不到平台/模型，next_aggregate 会跳过，不参与 MIN）；
+        - effective：聚合最终输出 = 各可解析条目合成值的 MIN（任一可解析条目缺值/无可解析条目 → None），
+          source = "aggregate_min"（effective 非空时）否则 None。
+        聚合本身不配置 meta（同「聚合不设单独价 / 不设单独上下文」定案），只做透传合成。
+        """
+        out: dict = {}
+        getters = {"context_length": self.aggregate_context_length,
+                   "max_output_tokens": self.aggregate_max_output_tokens}
+        for field, agg_getter in getters.items():
+            rows: list[dict] = []
+            for e in self.aggregate_entries(name):
+                r = self.resolve(e)
+                if not r:
+                    rows.append({"entry": e, "resolved": False, "upstream": None,
+                                 "custom": None, "effective": None, "source": None})
+                    continue
+                up, up_model = r
+                s = self.meta_source(up, up_model)[field]
+                rows.append({"entry": e, "resolved": True, **s})
+            eff = agg_getter(name) or None
+            out[field] = {"effective": eff,
+                          "source": ("aggregate_min" if eff else None),
+                          "entries": rows}
+        return out
+
     def set_models(self, platform: str, models: list[str]) -> None:
         rows = self.raw()
         for r in rows:
@@ -964,6 +1018,7 @@ class Registry:
                 kind = ((up.extra or {}).get("model_kind") or {}).get(m)
                 if kind:
                     item["model_kind"] = kind
+                item["meta_sources"] = self.meta_source(up, m)   # v2.2.7 R226：meta 来源拆解
                 out.append(item)
             for alias, target in (up.model_map or {}).items():
                 if alias in self._names(up):
@@ -980,6 +1035,7 @@ class Registry:
                 kind = ((up.extra or {}).get("model_kind") or {}).get(target)
                 if kind:
                     item["model_kind"] = kind
+                item["meta_sources"] = self.meta_source(up, alias, target)   # v2.2.7 R226
                 out.append(item)
         return out
 

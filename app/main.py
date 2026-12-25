@@ -880,6 +880,7 @@ async def list_models(request: Request):
             agg_out = reg.aggregate_max_output_tokens(ag["name"])   # v2.2.7 R224：聚合输出上限 = 条目 MIN
             if agg_out:
                 item["max_output_tokens"] = agg_out
+            item["meta_sources"] = reg.aggregate_meta_sources(ag["name"])   # v2.2.7 R226：聚合 meta 来源拆解
             items.append(item)
     # v1.2.0 模型绑定：带绑定的 key 只列白名单内的名称（id/model 任一形式命中即保留）
     allowed = user.get("_key_models")
@@ -903,6 +904,8 @@ async def list_models(request: Request):
             obj["max_output_tokens"] = it["max_output_tokens"]   # v2.2.7 R224：输出上限（自定义 > 上游声明）
         if "model_kind" in it:
             obj["model_kind"] = it["model_kind"]   # v2.2.5 R220：客户端据此识别 live/生成类（live 走 /v1/live）
+        if "meta_sources" in it:
+            obj["meta_sources"] = it["meta_sources"]   # v2.2.7 R226：meta 来源拆解（上游原生/自定义/最终输出）
         data.append(obj)
     return JSONResponse(content={"object": "list", "data": data})
 
@@ -940,6 +943,8 @@ async def get_model(model_id: str, request: Request):
                 obj["max_output_tokens"] = it["max_output_tokens"]   # v2.2.7 R224
             if "model_kind" in it:
                 obj["model_kind"] = it["model_kind"]   # v2.2.5 R220
+            if "meta_sources" in it:
+                obj["meta_sources"] = it["meta_sources"]   # v2.2.7 R226
             return JSONResponse(content=obj)
     # v2.2.4 R216：聚合模型按裸名单查（列表端点以裸名暴露聚合，单查也应命中）
     if model_id in reg.aggregates:
@@ -951,6 +956,7 @@ async def get_model(model_id: str, request: Request):
         agg_out = reg.aggregate_max_output_tokens(model_id)   # v2.2.7 R224
         if agg_out:
             obj["max_output_tokens"] = agg_out
+        obj["meta_sources"] = reg.aggregate_meta_sources(model_id)   # v2.2.7 R226
         return JSONResponse(content=obj)
     return error_response("openai", 404, f"没有模型 {model_id}", "model_not_found")
 
