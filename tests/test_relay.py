@@ -8138,3 +8138,49 @@ def test_r227_sensenova_radeon_presets(client, hdr):
     bases = [p["base_url"] for p in body["presets"]]
     assert len(slugs) == len(set(slugs)), slugs
     assert len(bases) == len(set(bases)), bases
+
+
+# ---------------------------------------------------------------- R228 探测尊重已标注生成类 model_kind（v2.2.7）
+def test_r228_probe_skips_chat_for_declared_gen_kinds(client, hdr, upstream_port):
+    """生产反馈（商汤 sensenova-u1.6-lite 图像创作模型）：模型真实存在（官方 /models 列
+    output_modalities=["image"]、POST /v1/images/generations 实测 200 出图 1024x1024），
+    但 chat 端点固定 404 "model is not found"、报错里没有 /v1/images 提示 → 探测误判 removed 并写回清单。
+    已显式标注 model_kind=image/video/audio_tts/audio_trans 的模型应与 live 同体例：
+    跳过 chat ping 直接保留 + gen 标注（不写回、不误删）；未标注的同款 404 模型照旧 removed。"""
+    r1 = client.post("/api/providers", headers=hdr, json={
+        "platform": "r228gen", "name": "R228 declared gen(fake)", "type": "openai",
+        "base_url": f"http://127.0.0.1:{upstream_port}/v1", "api_keys": ["pk"],
+        "models": ["m-x404img", "m-x404vid", "m-x404tts", "m-x404tr", "m-x404plain", "fake-gpt"],
+        "extra": {"model_kind": {"m-x404img": "image", "m-x404vid": "video",
+                                 "m-x404tts": "audio_tts", "m-x404tr": "audio_trans"}}})
+    assert r1.status_code == 200, r1.text
+    bh = {"authorization": "Bea" + "rer " + conftest._TEST_API_KEY}
+    try:
+        rp = client.post("/api/providers/r228gen/probe", headers=hdr, json={})
+        assert rp.status_code == 200, rp.text
+        j = rp.json()
+        gen = {x["model"]: x for x in j["gen"]}
+        for m, k in (("m-x404img", "image"), ("m-x404vid", "video"),
+                     ("m-x404tts", "audio_tts"), ("m-x404tr", "audio_trans")):
+            assert m in j["kept"], f"{m} 已标注 {k} 应保留: {j}"
+            assert m not in [x["model"] for x in j["removed"]], j
+            assert gen.get(m, {}).get("kind") == k, (m, j["gen"])
+            assert "跳过 chat 探测" in gen[m]["reason"], gen[m]
+        # 未标类型的同款 chat-404 模型照旧 removed（不放水）
+        assert [x["model"] for x in j["removed"]] == ["m-x404plain"], j
+        assert "fake-gpt" in j["kept"], j
+        # 清单写回：4 个标注模型保留，只去掉真 404 的
+        p = [x for x in client.get("/api/providers", headers=hdr).json()["data"]
+             if x["platform"] == "r228gen"][0]
+        assert p["models"] == ["m-x404img", "m-x404vid", "m-x404tts", "m-x404tr", "fake-gpt"], p["models"]
+        assert (p.get("extra") or {}).get("model_kind", {}).get("m-x404img") == "image", p.get("extra")
+        # 图像类标注的模型：chat 端点误入 → 400 指路 /v1/images；/v1/images/generations 透传可用
+        rc = client.post("/v1/chat/completions", headers=bh, json={
+            "model": "m-x404img", "messages": [{"role": "user", "content": "hi"}]})
+        assert rc.status_code == 400 and "/v1/images" in rc.text, rc.text
+        ri = client.post("/v1/images/generations", headers=bh, json={
+            "model": "m-x404img", "prompt": "cat", "n": 1})
+        assert ri.status_code == 200, ri.text
+        assert ri.json()["data"][0]["url"].startswith("https://fake.example/gen-m-x404img-"), ri.text
+    finally:
+        client.delete("/api/providers/r228gen", headers=hdr)

@@ -245,7 +245,7 @@ PRESETS: list[dict[str, Any]] = [
      "base_url": "https://token.sensenova.cn/v1",
      "models": ["sensenova-6.9-flash", "sensenova-6.8-flash-lite", "deepseek-flash", "glm-5.3"],
      "extra": {}, "thinking_off": "reasoning_effort",
-     "note": "商汤日日新开放平台（platform.sensenova.cn，OpenAI 兼容；Base URL 固定 https://token.sensenova.cn/v1）。API Key 在控制台「API Keys」创建（sk- 开头）。模型默认开启思考：关思考传 reasoning_effort=\"none\"（也可 thinking.type=disabled）；可选 low / high / max（medium、xhigh 会被上游映射成 high）。sensenova-6.9-flash 支持 1M 上下文、max_tokens 默认 65536 上限 393216、支持图片输入与工具调用；sensenova-u1.6-lite 是图片创作模型（本模板未预置，需要时手动加）。公测积分：通用积分池滚动 5 小时 120,000 / 周 1,200,000，Flash-Lite 另有专属积分池。Claude Code 接入用 ANTHROPIC_BASE_URL=https://token.sensenova.cn（不能带 /v1 后缀）"},
+     "note": "商汤日日新开放平台（platform.sensenova.cn，OpenAI 兼容；Base URL 固定 https://token.sensenova.cn/v1）。API Key 在控制台「API Keys」创建（sk- 开头）。模型默认开启思考：关思考传 reasoning_effort=\"none\"（也可 thinking.type=disabled）；可选 low / high / max（medium、xhigh 会被上游映射成 high）。sensenova-6.9-flash 支持 1M 上下文、max_tokens 默认 65536 上限 393216、支持图片输入与工具调用；sensenova-u1.6-lite 是图片创作模型（输出 modality 只有 image，本模板未预置，需要时手动加）：只能走 /v1/images/generations（文生图）或 /v1/images/edits（图片编辑、图生图），chat 端点固定回 404 \"model is not found\"；把该模型「类型」列选成「图像」后即可用 /v1/images 端点调用，探测也不会再误判为不可用。公测积分：通用积分池滚动 5 小时 120,000 / 周 1,200,000，Flash-Lite 另有专属积分池。Claude Code 接入用 ANTHROPIC_BASE_URL=https://token.sensenova.cn（不能带 /v1 后缀）"},
     {"platform": "radeon", "name": "AMD Radeon Token Factory", "type": "openai",
      "base_url": "https://developer.amd.com.cn/radeon/api/v1",
      "models": ["MiMo-V2.6-Flash", "DeepSeek-V4.1-Flash-1017", "DeepSeek-V4-Flash-0731",
@@ -910,6 +910,14 @@ def _is_live_model(m: str, kind_map: dict) -> bool:
     return kind_map.get(m) == "live" or any(s in ml for s in _LIVE_NAME_SIG)
 
 
+# v2.2.7 R228：显式标注的生成类 model_kind（探测跳过 chat ping 直接保留；embedding 照旧打 /embeddings，
+# live 走上面 _is_live_model 分支）
+_DECLARED_GEN_KINDS = ("image", "video", "audio_tts", "audio_trans")
+# reason 里带上对应端点文案（_auto_kind_from_reason 据此回填/保持类型，泛型签名也能命中）
+_PROBE_GEN_HINT = {"image": "/v1/images/generations", "video": "/v1/videos",
+                   "audio_tts": "/v1/audio/speech", "audio_trans": "/v1/audio/transcriptions"}
+
+
 async def _client_gone_async(request: Request) -> bool:
     """客户端是否已断开（点取消/关页面）。uvicorn 客户端断开后不会取消 app task、
     只是静默吞掉后续 send，所以探测循环必须自己查，否则「取消」后服务端还在空跑。
@@ -1035,6 +1043,16 @@ async def probe_provider(platform: str, request: Request, _: None = Depends(auth
                 res, code, reason = "ok", 0, "live 类型不探测（/v1/live WebSocket 端点，R212）"
                 kind_updates[m] = "live"
                 genlist.append({"model": m, "reason": reason, "kind": "live"})
+            elif up.type == "openai" and kind_map.get(m) in _DECLARED_GEN_KINDS:
+                # v2.2.7 R228（生产反馈：商汤 sensenova-u1.6-lite 图像模型被探测误删）：平台页「类型」列
+                # 已显式标成生成类（image/video/audio_tts/audio_trans）的模型不走 chat ping —— 生成类模型
+                # 在 chat 端点必 4xx（商汤直接回 404 "model is not found"，报错里没有 /v1/images 提示 →
+                # _looks_gen_model 漏判 → 误判 removed 把模型清出清单）；生成端点探测等于真跑一次生成
+                # （计费/耗时，不可取）→ 与 live 同体例：跳过探测，直接保留 + gen 标注（类型以配置为准）。
+                _mk = kind_map[m]
+                res, code, reason = "gen", 0, (
+                    f"已标注 model_kind={_mk}（生成类）：跳过 chat 探测直接保留，"
+                    f"调用走 {_PROBE_GEN_HINT.get(_mk, '专用生成端点')}")
             else:
                 res, code, reason = await _probe_model(gw, reg, up, base_url, m)
             if res == "keyerr":
