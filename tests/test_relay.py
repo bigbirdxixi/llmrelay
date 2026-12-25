@@ -7999,20 +7999,20 @@ def test_r224_model_meta_passthrough(client, hdr, upstream_port):
         client.delete("/api/providers/r224q", headers=hdr)
 
 
+
+
 # ---------------------------------------------------------------- R225 chat 页左侧信息栏（v2.2.7）
-def test_r225_chat_sidebar_meta_and_raw_key():
+def test_r225_chat_sidebar_meta():
     """v2.2.7 R225：demo Chat 页对话主界面左侧信息栏（用户圈注定案 2026-12-25）——
-    把所选模型从 /v1/models 拿到的 meta 值全字段列出（原值 + 格式化小字），并回显原始 key 全文
-    （不掩码/不截断）。纯前端改版：无新接口、无请求载荷变更（tools 负断言不受影响，见 test_r222）。"""
+    把所选模型从 /v1/models 拿到的 meta 值全字段列出（原值 + 格式化小字）。
+    同日用户纠偏：「原始 Key」不要在 chat 中显示 → 侧栏不回显 key（负断言守住）。
+    纯前端改版：无新接口、无请求载荷变更（tools 负断言不受影响，见 test_r222）。"""
     from pathlib import Path
     chat = (Path(__file__).resolve().parent.parent / "app" / "static" / "chat.html").read_text(encoding="utf-8")
     for anchor in (
         '<aside class="side" id="side">',            # 左侧信息栏（顶栏下、对话列左）
         'id="sideMeta"',                             # meta 全字段容器
-        'id="sideKey"',                              # 原始 key 容器
-        'class="skey"',                              # key 字体/换行体例
         "当前模型 meta（/v1/models 原样）",            # 栏目标题
-        "原始 Key",
         "function metaFields(id){",                  # 逐字段渲染
         "function renderSide(){",                    # 侧栏刷新入口
         "const META_LABELS = {",                     # 字段中文标签表
@@ -8024,11 +8024,11 @@ def test_r225_chat_sidebar_meta_and_raw_key():
         '.cbody{display:flex;flex:1;min-height:0}',  # 两栏布局
     ):
         assert anchor in chat, f"chat.html 缺 R225 左侧信息栏锚点 {anchor!r}"
-    # 原始 key = keyNow() 全文回显（不掩码、不截断）
-    assert '$("sideKey").textContent = keyNow() ||' in chat, "侧栏应回显原始 key（keyNow() 全文）"
-    assert "maskKey" not in chat and "***" not in chat, "chat.html 不应出现 key 掩码"
-    # 挂钩点：renderMeta（切模型/拉模型）+ keyPipeline 末尾 + key 输入监听 + boot ≥4 处
-    assert chat.count("renderSide();") >= 4, "renderSide 挂钩点不足（renderMeta/keyPipeline/key 输入/boot）"
+    # 用户纠偏（2026-12-25）：「原始 Key 不要在 chat 中显示」——侧栏 key 块 / 样式 / 绑定全撤，负断言守住
+    for banned in ('id="sideKey"', "sideKey", "skey", "原始 Key"):
+        assert banned not in chat, f"chat.html 不应回显原始 key（R225 纠偏）：命中 {banned!r}"
+    # 挂钩点：renderMeta（切模型/拉模型）+ boot 初始化
+    assert chat.count("renderSide();") >= 2, "renderSide 挂钩点不足（renderMeta/boot）"
     # 数值原值 + 格式化小字：context_length / max_output_tokens 同行带 fmtTok
     assert 'k === "context_length" || k === "max_output_tokens"' in chat, "meta 行应带原值格式化小字"
     # 空状态/门禁/发送路径锚点仍在（防重构误删）

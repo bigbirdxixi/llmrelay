@@ -11,11 +11,11 @@
 - 改动面：`app/registry.py`（`_OUT_META_KEYS` + `fetch_models_meta` 改三返回值；`upstream_meta` / `_upstream_meta_int` / `_resolved_context_length` / `_resolved_max_output_tokens`；`model_index` 用合成值 + 输出上限；`_aggregate_min` + `aggregate_max_output_tokens`；`set_upstream_meta` + `_prune_stale_upstream_meta` + `set_models` 收窄钩子）+ `app/admin.py`（refresh-models / available-models 同次抓取落快照 + 返回 `model_output`；平台保存忽略载荷快照并按清单收窄）+ `app/main.py`（`/v1/models` 列表与单查输出 `max_output_tokens`、聚合 MIN）+ `app/static/chat.html`（`gateMeta` / `tbMeta` meta 小字 + `fmtTok` / `metaText` / `renderMeta`）+ `app/static/index.html`（上下文列 placeholder 化、去自动预填；`_extraWithoutMeta` 隐藏 relay 维护键；标签说明同步）+ `README.md`（模型详情字段 + `model_upstream_meta` 说明）+ `tests/fake_upstream.py`（`/upmeta/v1/models` 六种上游声明形态）
 - 回归测试 R224（`test_r224_model_meta_passthrough`：available-models / refresh-models 快照落盘形状（不写自定义列）；`/v1/models` 列表+单查上游透传、没声明字段键缺席、`max_tokens` 不抓；自定义覆盖（上下文 999 / 输出 111）+ 载荷 `model_upstream_meta` 被忽略、已存快照收窄保留；自定义补上游没有的字段；聚合 MIN（999 / 111）+ 混合缺值缺席 + 全缺缺席；chat.html / index.html 结构锚点 + R215 预填撤除负断言；test_r215 锚点同步 R224 语义）；hermetic 全量 198 过 + 7 PG skip（N=205）
 
-### 新增：demo Chat 页左侧信息栏——所选模型 meta 全字段列出 + 原始 key 回显（R225）
-- 动机：用户圈注定案（2026-12-25，截图圈出对话页左侧空区）——「把获取到 model 的 meta 值在红框部分列出来，并且要展示原始的 key」
-- 现语义：对话主界面改两栏（顶栏下 `.cbody`：左 `<aside class="side" id="side">` 236px 信息栏 + 右 `.right` 对话滚动列/输入条；≤820px 窄屏侧栏隐藏）。左栏两块：①「当前模型 meta（/v1/models 原样）」列出 `/v1/models` 条目除 `id` 外全部字段（排序 context_length / max_output_tokens / model_kind / owned_by / object / created / 其余原序；标签带字段名，窗口/上限显示原值 + 格式化小字如 `64000 64K`），没有 meta 字段时显示「该模型未返回 meta 字段」；②「原始 Key」回显 `keyNow()` 全文（mono、break-all、`user-select:all` 整串可选；不掩码/不截断）。数据源仍是 `/v1/models` 条目缓存 `modelMeta`（无新接口、无请求载荷变更——demo 仅对话验证、无工具面不变）；联动：切模型（`renderMeta`→`renderSide`）、`keyPipeline` 末尾、key 输入即时（key 门/⚙ 弹窗）、boot
-- 改动面：`app/static/chat.html`（`.cbody`/`.side`/`.right` 两栏布局 + `#sideMeta`/`#sideKey` + `META_LABELS`/`META_ORDER`/`metaFields`/`renderSide`，`renderMeta`/`keyPipeline`/key 输入监听/boot 挂钩）
-- 回归测试 R225（`test_r225_chat_sidebar_meta_and_raw_key`：结构锚点 + 原始 key 回显 keyNow() 全文 + 无掩码锚点 + renderSide 挂钩 ≥4 + 基本锚点保全）；hermetic 全量 199 过 + 7 PG skip（N=206）
+### 新增：demo Chat 页左侧信息栏——所选模型 meta 全字段列出（R225）
+- 动机：用户圈注定案（2026-12-25，截图圈出对话页左侧空区）——「把获取到 model 的 meta 值在红框部分列出来」；同日用户纠偏：「原始 Key」不要在 chat 中显示（首版侧栏的 key 回显已撤掉，仅留 meta 列表）
+- 现语义：对话主界面改两栏（顶栏下 `.cbody`：左 `<aside class="side" id="side">` 236px 信息栏 + 右 `.right` 对话滚动列/输入条；≤820px 窄屏侧栏隐藏）。左栏「当前模型 meta（/v1/models 原样）」列出 `/v1/models` 条目除 `id` 外全部字段（排序 context_length / max_output_tokens / model_kind / owned_by / object / created / 其余原序；标签带字段名，窗口/上限显示原值 + 格式化小字如 `64000 64K`），没有 meta 字段时显示「该模型未返回 meta 字段」；**不回显 key 明文**（chat 页不展示原始 key）。数据源仍是 `/v1/models` 条目缓存 `modelMeta`（无新接口、无请求载荷变更——demo 仅对话验证、无工具面不变）；联动：切模型（`renderMeta`→`renderSide`）、boot
+- 改动面：`app/static/chat.html`（`.cbody`/`.side`/`.right` 两栏布局 + `#sideMeta` + `META_LABELS`/`META_ORDER`/`metaFields`/`renderSide`，`renderMeta`/boot 挂钩）
+- 回归测试 R225（`test_r225_chat_sidebar_meta`：结构锚点 + meta 原值/格式化小字锚点 + 原始 key 回显负断言（`sideKey`/`skey`/「原始 Key」零命中）+ renderSide 挂钩 ≥2 + 基本锚点保全）；hermetic 全量 199 过 + 7 PG skip（N=206）
 
 ## [2.2.6] - 2026-12-21
 

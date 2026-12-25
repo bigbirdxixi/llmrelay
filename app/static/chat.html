@@ -84,8 +84,6 @@
   .sitem .mv{font-family:var(--mono);font-size:12.5px;color:var(--fg);word-break:break-all;line-height:1.5}
   .sitem .mv .mh{color:var(--muted);margin-left:5px;font-size:11.5px}
   .snone{font-size:12px;color:var(--muted)}
-  .skey{font-family:var(--mono);font-size:11.5px;color:var(--fg);word-break:break-all;line-height:1.55;
-        background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:7px 9px;user-select:all}
   .right{flex:1;display:flex;flex-direction:column;min-width:0}
   @media (max-width:820px){.side{display:none}}
 
@@ -186,10 +184,6 @@
       <div class="sblock">
         <div class="slabel">当前模型 meta（/v1/models 原样）</div>
         <div id="sideMeta"></div>
-      </div>
-      <div class="sblock">
-        <div class="slabel">原始 Key</div>
-        <div class="skey" id="sideKey">（未设置）</div>
       </div>
     </aside>
     <div class="right">
@@ -371,7 +365,6 @@
     await checkDemoAccess();
     if(demoOk) await refreshModels();
     updateStart();
-    renderSide();
   }
   // ---- v2.2.7 R224：所选模型 meta 小字（上下文窗口 / 最大输出） ----
   // 数据源 = /v1/models 条目的 context_length / max_output_tokens（服务端已按「操作员自定义 > 上游声明」合成）；
@@ -395,9 +388,9 @@
     $("tbMeta").textContent = metaText($("modelSel").value || "");
     renderSide();
   }
-  // ---- v2.2.7 R225：对话主界面左侧信息栏——当前模型 meta 全字段（/v1/models 条目原样）+ 原始 key 回显 ----
-  // meta 列表不做二次拉取/合成，/v1/models 返回什么就列什么（含未格式化原值 + 格式化小字）；
-  // key 显示 keyNow() 原始全文（不掩码，user-select:all 方便整串选中）。
+  // ---- v2.2.7 R225：对话主界面左侧信息栏——当前模型 meta 全字段（/v1/models 条目原样） ----
+  // meta 列表不做二次拉取/合成，/v1/models 返回什么就列什么（含未格式化原值 + 格式化小字）。
+  // 用户定案（2026-12-25 R225 修订）：key 不在 chat 页回显——侧栏不显示 key 明文。
   const META_LABELS = { context_length: "上下文窗口 context_length", max_output_tokens: "最大输出 max_output_tokens",
     model_kind: "模型类型 model_kind", owned_by: "归属 owned_by" };
   const META_ORDER = ["context_length", "max_output_tokens", "model_kind", "owned_by", "object", "created"];
@@ -421,7 +414,6 @@
     const id = $("modelSel").value || $("modelGateSel").value || "";
     const html = metaFields(id).join("");
     $("sideMeta").innerHTML = html || '<div class="snone">该模型未返回 meta 字段</div>';
-    $("sideKey").textContent = keyNow() || "（未设置）";
   }
   $("modelGateSel").addEventListener("change", renderMeta);
   function updateStart(){ $("btnStart").disabled = !$("modelGateSel").value; }
@@ -589,7 +581,7 @@
     clearTimeout(fetchT);
     fetchT = setTimeout(() => { if(keyNow()) keyPipeline(); }, 500);
   }
-  ["key", "keySet"].forEach(id => $(id).addEventListener("input", () => { hint("", false); renderSide(); scheduleKeyFetch(); }));
+  ["key", "keySet"].forEach(id => $(id).addEventListener("input", () => { hint("", false); scheduleKeyFetch(); }));
 
   function enterChat(){
     localStorage.setItem(LS.model, $("modelGateSel").value);
