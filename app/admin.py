@@ -256,6 +256,44 @@ PRESETS: list[dict[str, Any]] = [
 ]
 
 
+def _health_summary(request: Request, store, regs: list) -> dict:
+    """v2.2.9 R236：概览「运行健康」条——上游 key 冷却分级（失效 401/403 / 限流 429 / 其他冷却）
+    + 下游 key 余额告警（已耗尽 ≤0 / 余额不足 <¥1）。阈值固定、只读，零写库。"""
+    up_total = up_cool = up_invalid = up_limited = 0
+    for reg in regs:
+        for up in reg.upstreams:
+            up_total += len(up.api_keys)
+        for e in reg.key_status():
+            if not e.get("cooling"):
+                continue
+            up_cool += 1
+            if e.get("last_status") in (401, 403):
+                up_invalid += 1
+            elif e.get("last_status") == 429:
+                up_limited += 1
+    uid = _data_user(request)
+    keys = store.list_api_keys(uid if isinstance(uid, int) else None)
+    if isinstance(uid, list):
+        sel = set(uid)
+        keys = [k for k in keys if k.get("user_id") in sel]
+    down_total = down_low = down_exhausted = 0
+    for k in keys:
+        if k.get("revoked"):
+            continue
+        down_total += 1
+        bal = k.get("balance")
+        if bal is None:
+            continue
+        bal = float(bal)
+        if bal < 0:                       # 与 _balance_gate 同口径：扣成负数 = 已被拦截（耗尽）
+            down_exhausted += 1
+        elif bal < 1.0:
+            down_low += 1
+    return {"up_keys": up_total, "up_cooling": up_cool, "up_invalid": up_invalid,
+            "up_limited": up_limited, "down_keys": down_total,
+            "down_low": down_low, "down_exhausted": down_exhausted}
+
+
 # ---------------------------------------------------------------- 概览
 @router.get("/overview")
 async def overview(request: Request, _: None = Depends(auth)):
@@ -272,6 +310,7 @@ async def overview(request: Request, _: None = Depends(auth)):
             "version": config.VERSION,
             "totals": store.totals(_data_user(request)),
             "live": store.live_summary(_data_user(request)),
+            "health": _health_summary(request, store, regs),
             "providers": prov,
             "enabled_providers": enab,
             "models": len(ids),
@@ -284,6 +323,7 @@ async def overview(request: Request, _: None = Depends(auth)):
         "version": config.VERSION,
         "totals": store.totals(_data_user(request)),
         "live": store.live_summary(_data_user(request)),
+        "health": _health_summary(request, store, [reg]),
         "providers": len(reg.upstreams),
         "enabled_providers": len(reg.enabled()),
         "models": len(reg.all_model_ids()),
@@ -1357,15 +1397,18 @@ async def stats_year(request: Request, year: int,
 async def stats_period(request: Request, days: int = 30, today: bool = False,
                        date_from: str | None = Query(None, alias="from"),
                        date_to: str | None = Query(None, alias="to"),
+                       compare: bool = False,
                        _: None = Depends(auth)):
     """区间 KPI（请求/tokens/P95/缓存命中/成功率/流式占比/费用分项）。
 
     v2.1.0 R172：today=1 → 日历日口径（今日 00:00 起，概览页「当天费用」等式用）；
     默认滚动 N×24h（用量统计页「区间费用」原口径）。
     R195：from/to 自定义日历区间（优先于 days；today 口径不变）。
+    v2.2.9 R235：compare=1 → 附 prev（上一等长窗口；today → 昨日 00:00~同时刻）。
     """
     store = request.app.state.store
-    return store.period(days, _data_user(request), today, date_from, date_to)
+    return store.period(days, _data_user(request), today, date_from, date_to,
+                        compare=bool(compare))
 
 
 @router.get("/stats/latency")

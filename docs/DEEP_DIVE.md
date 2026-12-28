@@ -144,14 +144,15 @@ ollama（`ollama.com/v1`）实测接受 `reasoning_effort:"none"`，正常返回
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/overview` | 汇总 + 路径信息 |
+| GET | `/api/overview` | 汇总 + 路径信息；v2.2.9 R236 起附 `health`（上游 key 冷却分级 `up_keys`/`up_cooling`/`up_invalid`/`up_limited` + 下游 key 余额告警 `down_keys`/`down_low`/`down_exhausted`（扣成负数 = 已耗尽）） |
 | GET | `/api/providers` | 平台列表（key 打码）+ 预设模板 |
 | POST | `/api/providers` | 新增/更新平台（提交掩码 key 会沿用它） |
 | DELETE | `/api/providers/{platform}` | 删除平台 |
 | POST | `/api/providers/{platform}/refresh-models` | 从上游拉模型列表并写回 |
 | POST | `/api/providers/{platform}/test` | 真发一条 `ping` 验证 key / base_url |
 | GET | `/api/models` | 全部 `平台/模型` |
-| GET | `/api/stats/summary?days=30&group_by=platform` | 聚合统计；`group_by` 可选 `platform` / `model` / `model_only` / **`key`** / **`dkey`**（按下游 key 名称） / `day` / `format` / **`account`**（管理员）；R195 起支持 `from`/`to` 日级日历区间（`YYYY-MM-DD` 两端含，优先于 `days`，与日志 `records` 边界体例同） |
+| GET | `/api/stats/summary?days=30&group_by=platform` | 聚合统计；`group_by` 可选 `platform` / `model` / `model_only` / **`key`** / **`dkey`**（按下游 key 名称） / `day` / `format` / **`account`**（管理员）；R195 起支持 `from`/`to` 日级日历区间（`YYYY-MM-DD` 两端含，优先于 `days`，与日志 `records` 边界体例同）；v2.2.9 R233/R234 起每行带 `cost`（计费合计）与 `aborted`（客户端中断数），`errors` 不含 aborted |
+| GET | `/api/stats/period?days=30` | 区间 KPI（请求 / tokens / 平均与 P95 耗时 / TTFT / 缓存命中 / 成功率 / 流式占比 / 费用分项）；`today=1` = 日历日口径（今日 00:00 起），`from`/`to` 自定义日历区间；成功率 = ok/(ok+error)（`aborted` 单列不计失败，R234）；`compare=1` 附 `prev` = 上一等长窗口（today → 昨日同时段 / 滚动 → 前 N 天 / 日历 → 前一同长区间，R235） |
 | GET | `/api/stats/series?days=30&group_by=platform` | 每日 token 曲线；`group_by` 可选 `platform` / `model` / `key` / **`dkey`** / `total`，返回 `{days, keys, rows}`，前端靠它做「点选/多选 → 曲线联动」；R195 起支持 `from`/`to`（桶序锚点改锚 `from` 日） |
 | GET | `/api/stats/records?limit=200&offset=0` | 原始请求日志；每行含 `dkey_label`（发起请求的下游客户端 key 名称，无名称为 `(无名称)`、key 已删为 `(key 已删除)`、历史未记录为 `(未记录)`）；支持 `platform` / `model` / `stream` / `type` / `users` / `dkey` / `key` / `ip` CSV 多值收窄；`from`/`to` 支持纯日期（`YYYY-MM-DD`）或到秒的日期时间（`YYYY-MM-DDTHH:MM:SS`），`range=15m\|30m\|1h\|6h\|today` 为锚定服务端当前时间的相对快捷区间（日志页默认近 15 分钟） |
 | GET | `/api/stats/logs/facets` | 日志页各维度多选选项：选项按「**当前时间范围 + 其他已生效筛选**」罗列（当前结果集里不出现的选项不显示；收窄某维度时排除该维度自身的筛选、可换选其他值）；接受与 `records` 相同的收窄参数；返回 `options`（`platform` / `model` / `stream` / `types` / `users` / `dkeys`（`{id, label}`）/ `keys` / `ip`）与当前结果集的 `total` / `min_ts` / `max_ts` |

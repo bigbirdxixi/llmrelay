@@ -10,7 +10,7 @@ import json
 import sqlite3
 import threading
 import time
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time as dtime, timedelta
 from pathlib import Path
 
 COLUMNS: dict[str, str] = {
@@ -523,7 +523,9 @@ class Store:
                        COALESCE(SUM(r.completion_tokens),0) AS completion_tokens,
                        COALESCE(SUM(r.total_tokens),0) AS total_tokens,
                        COALESCE(SUM(r.cached_tokens),0) AS cached_tokens,
-                       COALESCE(SUM(CASE WHEN r.status!='ok' THEN 1 ELSE 0 END),0) AS errors,
+                       COALESCE(SUM(r.cost),0) AS cost,
+                       COALESCE(SUM(CASE WHEN r.status NOT IN ('ok','aborted') THEN 1 ELSE 0 END),0) AS errors,
+                       COALESCE(SUM(CASE WHEN r.status='aborted' THEN 1 ELSE 0 END),0) AS aborted,
                        COALESCE(ROUND(AVG(r.latency_ms)),0) AS avg_latency_ms
                 FROM requests r LEFT JOIN api_keys ak ON ak.id = r.dkey_id
                 WHERE r.ts >= ?{hi_cond}{ucond}
@@ -550,7 +552,9 @@ class Store:
                    COALESCE(SUM(completion_tokens),0) AS completion_tokens,
                    COALESCE(SUM(total_tokens),0) AS total_tokens,
                    COALESCE(SUM(cached_tokens),0) AS cached_tokens,
-                   COALESCE(SUM(CASE WHEN status!='ok' THEN 1 ELSE 0 END),0) AS errors,
+                   COALESCE(SUM(cost),0) AS cost,
+                   COALESCE(SUM(CASE WHEN status NOT IN ('ok','aborted') THEN 1 ELSE 0 END),0) AS errors,
+                   COALESCE(SUM(CASE WHEN status='aborted' THEN 1 ELSE 0 END),0) AS aborted,
                    COALESCE(ROUND(AVG(latency_ms)),0) AS avg_latency_ms
             FROM requests WHERE ts >= ?{hi_cond}{ucond}
             GROUP BY 1 ORDER BY total_tokens DESC
@@ -693,64 +697,104 @@ class Store:
         return int(round(vs[idx]))
 
     def period(self, days: int = 30, user_id: int | list | None = None, today: bool = False,
-               date_from: str | None = None, date_to: str | None = None) -> dict:
-        """区间 KPI：请求/tokens/平均&P95 耗时/TTFT/缓存命中/错误/流式/推理 + 费用（v2.1.0）。
+               date_from: str | None = None, date_to: str | None = None,
+               compare: bool = False) -> dict:
+        """区间 KPI：请求/tokens/平均&P95 耗时/TTFT/缓存命中/错误/中断/流式/推理 + 费用（v2.1.0）。
 
         v2.1.0 R172：today=True → 日历日口径（今日 00:00 起，与概览页「今日请求/今日 tokens」
         同口径，概览页「当天费用」等式用）；默认滚动 N×24h（用量统计页「区间费用」原口径）。
         R195：from/to 自定义日历区间（日级两端含）优先于 days（today 口径不变）。
+        v2.2.9 R234：成功率口径——errors 只计真实失败（status 非 ok/aborted）；客户端掐断流
+        （status='aborted'）单列 aborted；success_rate = ok/(ok+error)（不再把中断算失败）。
+        v2.2.9 R235：compare=True 附 prev = 上一等长窗口的同口径结果
+        （today → 昨日 00:00 ~ 同时刻；区间 → 前一等长窗口 / 前一日历区间）。
         """
         if today:
-            since = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).isoformat(timespec="seconds")
+            now = datetime.now()
+            since = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat(timespec="seconds")
             hi: str | None = None
         else:
             since, hi = self._range_bounds(days, date_from, date_to)
-        where, args = self._user_clause(user_id)
-        hicmp = " AND ts <= ?" if hi else ""
-        cond = (f"{where} AND ts >= ?{hicmp}" if where else f" WHERE ts >= ?{hicmp}")
-        params = args + (since,) + ((hi,) if hi else ())
-        with self._lock:
-            t = self._conn.execute(
-                "SELECT COUNT(*) AS r, COALESCE(SUM(total_tokens),0) AS tk,"
-                " COALESCE(SUM(cached_tokens),0) AS cache,"
-                " COALESCE(SUM(reasoning_tokens),0) AS reason,"
-                " COALESCE(SUM(CASE WHEN status!='ok' THEN 1 ELSE 0 END),0) AS er,"
-                " COALESCE(SUM(CASE WHEN stream=1 THEN 1 ELSE 0 END),0) AS st,"
-                " COALESCE(AVG(CASE WHEN status='ok' THEN latency_ms END),0) AS lat,"
-                " COALESCE(AVG(CASE WHEN status='ok' THEN ttft_ms END),0) AS ttft,"
-                " COALESCE(SUM(cost),0) AS cost,"
-                " COALESCE(SUM(cost_req),0) AS creq, COALESCE(SUM(cost_input),0) AS cin,"
-                " COALESCE(SUM(cost_cache),0) AS ccache, COALESCE(SUM(cost_output),0) AS cout,"
-                " COALESCE(SUM(cost_second),0) AS csec2"
-                f" FROM requests{cond}", params).fetchone()
-            # P95 只算成功请求（失败请求的耗时没有统计意义）
-            ok_cond = (f"{where} AND status='ok' AND ts >= ?{hicmp}" if where
-                       else f" WHERE status='ok' AND ts >= ?{hicmp}")
-            lats = [row[0] for row in self._conn.execute(
-                f"SELECT latency_ms FROM requests{ok_cond}", params).fetchall()
-                if row[0] is not None]
-        total, cached = t["tk"] or 0, t["cache"] or 0
-        requests_n = t["r"] or 0
-        cost = round(float(t["cost"] or 0), 6)
-        return {"requests": requests_n, "tokens": total,
-                "cached_tokens": cached,
-                "cache_rate": round(cached / total, 4) if total else 0,
-                "reasoning_tokens": t["reason"] or 0,
-                "errors": t["er"] or 0,
-                "success_rate": round((requests_n - (t["er"] or 0)) / requests_n, 4) if requests_n else 1.0,
-                "stream_requests": t["st"] or 0,
-                "stream_rate": round((t["st"] or 0) / requests_n, 4) if requests_n else 0,
-                "avg_latency_ms": round(t["lat"] or 0),
-                "p95_latency_ms": self._p95(lats),
-                "avg_ttft_ms": round(t["ttft"] or 0),
-                # v2.1.0 R155：区间费用（成功请求计费合计；未配置价格 = 0）
-                "cost": cost,
-                "cost_req": round(float(t["creq"] or 0), 6),
-                "cost_input": round(float(t["cin"] or 0), 6),
-                "cost_cache": round(float(t["ccache"] or 0), 6),
-                "cost_output": round(float(t["cout"] or 0), 6),
-                "cost_second": round(float(t["csec2"] or 0), 6),
-                "cost_per_request": round(cost / requests_n, 6) if requests_n else 0.0}
+
+        def _calc(lo: str, up: str | None) -> dict:
+            where, args = self._user_clause(user_id)
+            hicmp = " AND ts <= ?" if up else ""
+            cond = (f"{where} AND ts >= ?{hicmp}" if where else f" WHERE ts >= ?{hicmp}")
+            params = args + (lo,) + ((up,) if up else ())
+            with self._lock:
+                t = self._conn.execute(
+                    "SELECT COUNT(*) AS r, COALESCE(SUM(total_tokens),0) AS tk,"
+                    " COALESCE(SUM(cached_tokens),0) AS cache,"
+                    " COALESCE(SUM(reasoning_tokens),0) AS reason,"
+                    " COALESCE(SUM(CASE WHEN status NOT IN ('ok','aborted') THEN 1 ELSE 0 END),0) AS er,"
+                    " COALESCE(SUM(CASE WHEN status='aborted' THEN 1 ELSE 0 END),0) AS ab,"
+                    " COALESCE(SUM(CASE WHEN stream=1 THEN 1 ELSE 0 END),0) AS st,"
+                    " COALESCE(AVG(CASE WHEN status='ok' THEN latency_ms END),0) AS lat,"
+                    " COALESCE(AVG(CASE WHEN status='ok' THEN ttft_ms END),0) AS ttft,"
+                    " COALESCE(SUM(cost),0) AS cost,"
+                    " COALESCE(SUM(cost_req),0) AS creq, COALESCE(SUM(cost_input),0) AS cin,"
+                    " COALESCE(SUM(cost_cache),0) AS ccache, COALESCE(SUM(cost_output),0) AS cout,"
+                    " COALESCE(SUM(cost_second),0) AS csec2"
+                    f" FROM requests{cond}", params).fetchone()
+                # P95 只算成功请求（失败请求的耗时没有统计意义）
+                ok_cond = (f"{where} AND status='ok' AND ts >= ?{hicmp}" if where
+                           else f" WHERE status='ok' AND ts >= ?{hicmp}")
+                lats = [row[0] for row in self._conn.execute(
+                    f"SELECT latency_ms FROM requests{ok_cond}", params).fetchall()
+                    if row[0] is not None]
+            total, cached = t["tk"] or 0, t["cache"] or 0
+            requests_n = t["r"] or 0
+            aborted_n = t["ab"] or 0
+            errors_n = t["er"] or 0
+            decided = requests_n - aborted_n          # ok + error（排除客户端中断）
+            cost = round(float(t["cost"] or 0), 6)
+            return {"requests": requests_n, "tokens": total,
+                    "cached_tokens": cached,
+                    "cache_rate": round(cached / total, 4) if total else 0,
+                    "reasoning_tokens": t["reason"] or 0,
+                    "errors": errors_n,
+                    "aborted": aborted_n,
+                    "success_rate": round((decided - errors_n) / decided, 4) if decided else 1.0,
+                    "stream_requests": t["st"] or 0,
+                    "stream_rate": round((t["st"] or 0) / requests_n, 4) if requests_n else 0,
+                    "avg_latency_ms": round(t["lat"] or 0),
+                    "p95_latency_ms": self._p95(lats),
+                    "avg_ttft_ms": round(t["ttft"] or 0),
+                    # v2.1.0 R155：区间费用（成功请求计费合计；未配置价格 = 0）
+                    "cost": cost,
+                    "cost_req": round(float(t["creq"] or 0), 6),
+                    "cost_input": round(float(t["cin"] or 0), 6),
+                    "cost_cache": round(float(t["ccache"] or 0), 6),
+                    "cost_output": round(float(t["cout"] or 0), 6),
+                    "cost_second": round(float(t["csec2"] or 0), 6),
+                    "cost_per_request": round(cost / requests_n, 6) if requests_n else 0.0}
+
+        res = _calc(since, hi)
+        if compare:
+            now = datetime.now()
+
+            def _iso(dt: datetime) -> str:
+                """与 _ts_boundary 同体例（本地时区带偏移）：生产 ts 存的就是这种串。"""
+                return dt.astimezone().isoformat(timespec="seconds")
+
+            if today:
+                yday = now - timedelta(days=1)      # 昨日 00:00 ~ 同时刻
+                p_lo = _iso(yday.replace(hour=0, minute=0, second=0, microsecond=0))
+                p_hi: str | None = _iso(yday)
+            elif date_from:
+                start = datetime.fromisoformat(str(date_from)[:10])
+                end = (datetime.fromisoformat(str(date_to)[:10]) if date_to else now)
+                n = max(1, (end.date() - start.date()).days + 1)
+                p_end = start.date() - timedelta(days=1)
+                p_start = p_end - timedelta(days=n - 1)
+                p_lo = _iso(datetime.combine(p_start, dtime.min))
+                p_hi = _iso(datetime.combine(p_end, dtime.max))
+            else:
+                n = max(1, int(days or 1))
+                p_lo = _iso(now - timedelta(days=2 * n))
+                p_hi = _iso(now - timedelta(days=n))
+            res["prev"] = _calc(p_lo, p_hi)
+        return res
 
     def latency_series(self, days: int = 30, user_id: int | list | None = None,
                        date_from: str | None = None, date_to: str | None = None) -> dict:

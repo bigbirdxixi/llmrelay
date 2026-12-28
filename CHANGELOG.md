@@ -2,7 +2,39 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/)，版本号用 SemVer。
 
-## [2.2.9] - 2026-12-28
+## [2.2.9] - 2026-12-29
+
+### 概览页 / 用量统计页数据展示优化（R230–R241）
+
+- 动机：用户提出「概览页与统计页的数据展示是否有优化空间（简洁、美观、数据易懂、易操作）+ 有没有新增数据展示」，要求先拿生产目检再出方案；目检（生产 v2.2.8 · 1440/1280 两档 · 近 30 天 17,188 请求 / 1.57B tokens / ¥150.9）后拍板 P0+P1+P2 全做；地图数据展示暂不优化，全站仍零依赖手写 SVG（不引图表库），不改存储 schema
+- 方向：信息分层（主行 5 卡 + 一行状态条）、口径纠偏（成功率排除客户端中断 aborted、「错误 HTTP 码」改名）、补齐费用视角（明细费用列 / 模型分布按费用 / 日均·本月至今·估全月）、去重（每日 token 折线 + 平台堆叠合并成一个面板）、可操作性（列排序、错误行跳日志、分区粘性导航）
+
+**R230 金额精度自适应（`fmtMoney` 一改全站生效）**：`|v|≥1` → 两位小数；`0.01≤|v|<1` → 最多四位；`0<|v|<0.0001` → `<¥0.0001`；悬停 `title` 保留 6 位全精度（`fmtMoneyFull`）。新增 `fmtTickTok`（刻度 2~3 位有效数字）/ `fmtTickMoney` / `fmtTokPair`（同行两个 token 数用同一量级单位，修「入 32.89M / 出 43.06万」混用）/ `fmtDur`（秒 → `47分32秒` / `1时05分`）
+
+**R231 概览 KPI 分层**：原 7 张 KPI 卡（生产实测 6 张一行 + 实时语音孤立第二行）改为主行 5 卡（今日请求 / 今日 tokens / 今日费用（含单次均价）/ 成功率 / 平均耗时）+ 第二行紧凑状态条 `.statusbar`（累计请求 · 累计 tokens（缓存命中）· 可用平台 x/y · 模型 N · 实时语音轮次·时长·费用）+ 健康 chips。R218 的实时语音 KPI 锚点（`<div class="k">实时语音</div>`）随之改到状态条，同步更新 test_r218
+
+**R232 延迟曲线坐标轴统一秒制 + 幽灵「合计（虚线）」图例**：`0ms` 与 `26.85s` 混用 → 统一秒（`0s` / `45.00s`）；`lineChart` 的合计图例此前写死显示（`noTotal` 不画虚线却仍列图例）→ 受 `noTotal` 控制
+
+**R233 聚合明细：费用列 + 数字占比 + 列排序 + 空行标识 + 动态表头**：`Store.summary` 两个分支（含 dkey）新增 `COALESCE(SUM(cost),0) AS cost` 与 `aborted`；前端新增「费用 / 费用占比 %」列（金额 2 位 + 占比小字，`title` 全精度）、占比列内联百分比条（`pctcell`）、「请求 / 合计 / 费用 / 平均耗时」四列点头部排序（`uSortBy`，默认合计降序）、空平台名显示「（未路由）」（生产是 `platform=''` 的 `[model_not_bound]` 校验拒绝 81 条）、首列表头随 `group_by` 动态、「合计」列头注明 = 输入 + 输出（缓存命中含在输入里）
+
+**R234 成功率口径拆 `aborted` + 「错误 HTTP 码」更名**：生产近 30 天 707 次「错误」里 158 次是 `status=aborted`（客户端掐断流，http 200，`gateway.py` CancelledError/GeneratorExit）→ `Store.period` / `summary` 的 `errors` 只计真实失败（`status NOT IN ('ok','aborted')`），`aborted` 单列，`success_rate = ok/(ok+error)`（`decided=0` 兜底 1.0，不除零）；KPI 副行显示「错误 N 次 · 中断 M」；结构组成板块改名「失败请求的 HTTP 状态（200 = 流被中断）」
+
+**R235 环比 Δ%**：`GET /api/stats/period?compare=1` 附 `prev`（上一等长窗口同口径结果）——`today=1` → 昨日 00:00~同时刻；滚动 `days=N` → 前一个 N 天；`from`/`to` → 前一同长日历区间（边界与 `_ts_boundary` 同体例带本地时区偏移）；前端 `deltaHtml`：概览 5 卡 + 用量页 区间请求 / tokens / 平均耗时 / 成功率（pp）/ 区间费用 各带环比徽章，箭头跟随数值方向、绿/红表示好/坏，极端比值收口 `>999%` / `≈-100%`
+
+**R236 概览「运行健康」条**：`/api/overview` 新增 `health` = `{up_keys, up_cooling, up_invalid, up_limited, down_keys, down_low, down_exhausted}`（上游 key 冷却分级取 `Registry.key_status()`：401/403 失效 / 429 限流 / 其他冷却；下游 key 余额告警取 `list_api_keys`：扣成负数 = 已耗尽（与 `_balance_gate` 同口径）、`0≤余额<¥1` = 不足）；前端 `healthChipsHtml` 非零才显示 chip，点上游 chip 跳上游平台页、点下游 chip 跳「设置 → 我的 API Key」（`#secMyKeys` 锚点）；全正常显示绿色「运行健康 · key 正常」
+
+**R237 模型分布三维度 + 区间日均 / 本月至今 / 估全月**：环形图可切「按 tokens / 按费用 / 按请求」（费用用 `summary?group_by=model_only` 行里的 `cost`——与「区间费用」同口径；0 值模型不进图例）；图例同时显示数值与占比、中心合计随维度格式化；区间费用副行新增「日均（区间费用 ÷ 区间天数）· 本月至今（`period?from=月初`）· 估全月（本月至今 ÷ 已过天数 × 当月天数）」
+
+**R238 双图去重 + 折线悬浮读数**：原「每日 token 曲线」与「每日 tokens 按上游平台堆叠」画同一份数据 → 合并为一个「每日 tokens」面板（头部切换 折线 / 堆叠，3:2 分栏与模型分布并排）；`lineChart` 每天一条透明热区 `<title>`（日期 · 各曲线值（最多 6 条）· 合计）；`usagePickSync` 在堆叠视图下保持堆叠渲染
+
+**R239 用量页分区粘性导航（生产页高 3141px = 3.5 屏）**：顶部 `.unanchor` 吸顶条（总览 / 聚合明细 / 趋势 / 费用 / 性能与活跃 / 结构），`uScrollTo` 平滑滚动，分区 `scroll-margin-top` 让出 sticky header + 分区条高度；六个面板加锚点 id
+
+**R240 刻度 / 细节**：x 轴尾端标签防重叠（末点与上一个标签过近则不再画，修 `12-27`/`12-28` 挤在一起）；`fmtTickTok` 整条轴统一量级单位（`tickUnit(maxV)`，修同轴 `64.0万` 与 `1.3M` 混排）；`lineChart` 量程计入合计虚线（`r.total`），修合计线冲出绘图区上缘被裁；小占比 `<1%`（`pctStr`）；错误摘要从 JSON 抽 `message`（`cleanErr`）+ 点行跳请求日志（200 行跳 `aborted` 筛选、其余跳 `error`，近 7 天）；费用构成副标题注明 0 值项不显示
+
+**R241 宽屏布局**：`main{max-width:1280px}` 未居中（生产 1440 宽下右侧空 ~170px）→ `max-width:1440px;margin:0 auto`；新增 `.statusbar/.hchip/.delt/th.sortable/.pctcell/.unanchor/.donutchips/.split.tr` 样式
+
+- 改动面：`app/storage.py`（`summary` ×2 SQL 加 cost/aborted；`period` 抽出 `_calc` + `compare` 的 `prev` 分支 + `aborted`/`success_rate` 口径）、`app/admin.py`（`_health_summary` + overview 两分支带 `health`；`stats_period` 收 `compare`）、`app/static/index.html`（格式化函数、图表、概览与用量页渲染、交互函数）、`docs/DEEP_DIVE.md`（API 表同步）、`tests/test_relay.py`（R218 锚点同步 + 新增 R230–R241 用例）
+- 回归测试：`test_r230_r241_frontend_anchors`（R230–R241 前端锚点 + 旧 7 卡「累计 tokens」负断言 + 四列可排序锚点）、`test_r233_summary_cost_and_aborted`（summary 行 cost/aborted/errors 口径 + dkey 分支）、`test_r234_period_aborted_and_success_rate`（成功率 = ok/(ok+error)、全 aborted 兜底 1.0）、`test_r235_period_compare_prev`（today→昨日同时段 / 滚动区间 → 前一等长窗口 / 日历区间 → 前一同长区间；无 compare 无 prev 键）、`test_r236_overview_health`（health 字段齐全 + 低余额 / 扣成负数 / 上游 401 冷却各 +1）；hermetic 全量 209 过 + 7 PG skip（N=216）
 
 ## [2.2.8] - 2026-12-25
 

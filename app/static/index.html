@@ -69,7 +69,7 @@ nav{display:flex;gap:4px;padding:10px 22px 0}
 nav button{background:transparent;border:none;color:var(--dim);padding:8px 14px;
   border-radius:9px 9px 0 0;border-bottom:2px solid transparent}
 nav button.active{color:#fff;background:var(--panel);border-bottom-color:var(--accent)}
-main{padding:18px 22px 60px;max-width:1280px}
+main{padding:18px 22px 60px;max-width:1440px;margin:0 auto}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
   padding:16px 18px;margin-bottom:16px}
 .panel h2{font-size:14px;margin:0 0 14px;font-weight:600;display:flex;align-items:center;gap:8px}
@@ -88,6 +88,40 @@ main{padding:18px 22px 60px;max-width:1280px}
 .costeq .op{align-self:center;flex:0 0 auto;font-size:20px;font-weight:700;color:var(--dim)}
 .costeq .op.eq{color:var(--fg)}
 .costeq .kpi.total{border-color:var(--accent)}
+/* v2.2.9 R231：概览 KPI 分层——主行 5 卡 + 第二行紧凑状态条（累计/平台/模型/实时语音/运行健康） */
+.statusbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;margin:0 0 16px;
+  padding:9px 14px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
+  font-size:12.5px;color:var(--dim)}
+.statusbar b{color:var(--fg);font-weight:600;font-variant-numeric:tabular-nums}
+.statusbar .sbsep{width:1px;height:14px;background:var(--line);flex:none}
+.statusbar .hchip{cursor:pointer;border:1px solid var(--line);border-radius:99px;padding:1px 9px;font-size:11.5px;background:#1b2634}
+.statusbar .hchip.err{color:var(--err);border-color:#4a2530;background:#2a1419}
+.statusbar .hchip.warn{color:var(--warn);border-color:#4a3a17;background:#241d0d}
+.statusbar .hchip.ok{color:var(--ok);border-color:#1f4438;background:#10261f}
+/* v2.2.9 R235：KPI 副行环比徽章（up=好 / down=差 / flat=持平） */
+.delt{font-size:11px;margin-left:6px;padding:0 5px;border-radius:99px;border:1px solid var(--line);white-space:nowrap}
+.delt.up{color:var(--ok);border-color:#1f4438;background:#10261f}
+.delt.down{color:var(--err);border-color:#4a2530;background:#2a1419}
+.delt.flat{color:var(--dim)}
+/* v2.2.9 R233：聚合明细可排序表头 + 占比条内联百分比 */
+th.sortable{cursor:pointer;user-select:none}
+th.sortable:hover{color:var(--fg)}
+th.sortable .sar{font-size:9px;margin-left:3px;opacity:.55}
+th.sortable.on{color:var(--fg)}
+th.sortable.on .sar{opacity:1;color:var(--accent)}
+.pctcell{display:flex;align-items:center;gap:8px}
+.pctcell .bar{flex:1;min-width:40px}
+.pctcell span{font-size:11.5px;color:var(--dim);min-width:44px;text-align:right;font-variant-numeric:tabular-nums}
+/* v2.2.9 R239：用量页分区粘性导航（滚到顶吸在 header 下方） */
+.unanchor{position:sticky;top:56px;z-index:15;display:flex;gap:6px;flex-wrap:wrap;align-items:center;
+  margin:0 0 14px;padding:8px 10px;background:rgba(15,21,29,.94);backdrop-filter:blur(8px);
+  border:1px solid var(--line);border-radius:10px}
+.unanchor button{background:transparent;border:1px solid transparent;color:var(--dim);font-size:12px;
+  padding:3px 10px;border-radius:99px;cursor:pointer}
+.unanchor button:hover{color:var(--fg);border-color:var(--line)}
+/* v2.2.9 R237：模型分布维度切换 chips */
+.donutchips{display:inline-flex;gap:4px}
+.donutchips .chip{font-size:11.5px;padding:2px 9px}
 table{width:100%;border-collapse:collapse;font-size:13px}
 /* 表格比 panel 宽时在 panel 内部横向滚动，不撑破边框 */
 .tw{overflow-x:auto;overflow-y:visible;max-width:100%;margin:0 -2px;padding:0 2px}
@@ -158,9 +192,13 @@ tbody tr:hover td{background:#101a28}
 /* 概览页：星期 × 时段（左，热力图）× 近期活动（右）——v1.2.3 panel 互换后左宽右窄（11:9）：
    热力图 24 个时段列弹性铺满（minmax 列，不出现横向滚动条），留白消失；堆叠图相应收窄仍舒展 */
 .split.ov{grid-template-columns:minmax(0,11fr) minmax(0,9fr);gap:14px}
+/* v2.2.9 R238：每日 tokens（合并面板）+ 模型分布 的 3:2 分栏 */
+.split.tr{grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:16px}
+/* v2.2.9 R239：用量页分区锚点滚动时让出 sticky header + 分区条的高度 */
+#sec-usage-top,#sec-usage-detail,#sec-usage-trend,#sec-usage-cost,#sec-usage-perf,#sec-usage-struct{scroll-margin-top:116px}
 .regionmap{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:16px;align-items:start}
 .regionmap svg .rm0{fill:var(--panel2)}
-@media (max-width:900px){.split,.split.ov{grid-template-columns:1fr}.regionmap{grid-template-columns:1fr}}
+@media (max-width:900px){.split,.split.ov,.split.tr{grid-template-columns:1fr}.regionmap{grid-template-columns:1fr}}
 #modal{position:fixed;inset:0;background:rgba(4,8,12,.72);display:none;z-index:60;
   overflow:auto;padding:40px 16px}
 #modal.on{display:block}
@@ -370,6 +408,9 @@ const S = { tab: "overview",
             availCtx: {},   // v2.2.4 R215：按平台缓存上游 /models 抓取的 model_context（拉模型添加时预填上下文列）
             modelTenants: [],
             users: [],
+            usageView: "line",   // v2.2.9 R238：每日 tokens 面板视图 line|stack（原「每日 token 曲线」+「按平台堆叠」合并）
+            donutDim: "tokens",  // v2.2.9 R237：模型分布维度 tokens|cost|requests
+            uSort: null,         // v2.2.9 R233：聚合明细排序 {k, d}
             pricingRuleRows: null, pricingRules: [] };     // v2.1.2 R182：未保存的价格规则编辑行（null = 尚未开始编辑，按服务端值渲染）+ 弹窗规则下拉用的规则名清单
 const PALETTE = ["#4f8cff","#38bdf8","#34d399","#fbbf24","#f472b6","#a78bfa","#fb923c","#22d3ee","#f87171","#a3e635"];
 
@@ -435,9 +476,48 @@ function fmtTok(n){ n = Number(n||0);
   return nf(n);
 }
 function fmtMs(n){ n = Number(n||0); return n >= 1000 ? (n/1000).toFixed(2)+"s" : n+"ms"; }
-/* 金额（元）：¥ 前缀 + 千分位，最多 6 位小数（价格 6 位小数够用；0 显示 ¥0） */
+/* 金额（元）：¥ 前缀 + 千分位；v2.2.9 R230 自适应精度（≥1 两位小数 / 0.01~1 最多四位 / <0.0001 → <¥0.0001）。
+   全精度 6 位用 fmtMoneyFull（悬停 title）。 */
 function fmtMoney(v){ v = Number(v||0); if(!isFinite(v)) return "¥0";
-  return "¥" + (v === 0 ? "0" : v.toLocaleString("en-US", {maximumFractionDigits: 6})); }
+  if(v === 0) return "¥0";
+  const a = Math.abs(v), sign = v < 0 ? "-" : "";
+  if(a < 0.0001) return sign + "<¥0.0001";
+  return sign + "¥" + a.toLocaleString("en-US",
+    {minimumFractionDigits: a >= 1 ? 2 : 0, maximumFractionDigits: a >= 1 ? 2 : 4});
+}
+function fmtMoneyFull(v){ v = Number(v||0); if(!isFinite(v)) return "¥0";
+  return "¥" + v.toLocaleString("en-US", {maximumFractionDigits: 6}); }
+/* 坐标轴刻度取 2~3 位有效数字（v2.2.9 R240：166.28M → 166M，避免轴上长小数）；
+   R240b：整条轴用同一量级单位（图表按 maxV 调 tickUnit 传入）——不再出现 64万 与 1.3M 混排 */
+function tickUnit(maxV){ maxV = Number(maxV||0);
+  return maxV >= 1e9 ? "B" : maxV >= 1e6 ? "M" : maxV >= 1e4 ? "万" : ""; }
+function fmtTickTok(n, unit){
+  n = Number(n||0); if(!n) return "0";
+  const auto = tickUnit(n);
+  const u = unit === undefined ? auto : unit;
+  const div = u === "B" ? 1e9 : u === "M" ? 1e6 : u === "万" ? 1e4 : 1;
+  const x = n / div;
+  const d = Math.abs(x) >= 100 ? 0 : Math.abs(x) >= 10 ? 1 : 2;
+  return Number(x.toFixed(d)).toLocaleString("en-US") + u;
+}
+function fmtTickMoney(n){ n = Number(n||0); if(!n) return "¥0";
+  if(Math.abs(n) < 0.01) return fmtMoney(n);
+  return "¥" + Number(n.toPrecision(3)).toLocaleString("en-US");
+}
+/* 同一行两个 token 数用同一量级单位（v2.2.9 R231：避免 入 32.9M / 出 43.1万 混用） */
+function fmtTokPair(a, b){ a = Number(a||0); b = Number(b||0);
+  const m = Math.max(a, b);
+  const u = m >= 1e9 ? [1e9, "B"] : m >= 1e6 ? [1e6, "M"] : m >= 1e4 ? [1e4, "万"] : [1, ""];
+  const f = x => u[0] === 1 ? nf(x) : (x === 0 ? "0" : (x / u[0]).toFixed(2) + u[1]);
+  return [f(a), f(b)];
+}
+/* 时长：秒 → 47分32秒（v2.2.9 R231，实时语音 KPI 不再显示裸秒数） */
+function fmtDur(sec){ sec = Math.max(0, Math.round(Number(sec||0)));
+  if(sec < 60) return sec + "秒";
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  if(h) return h + "时" + String(m).padStart(2, "0") + "分";
+  return m + "分" + String(s).padStart(2, "0") + "秒";
+}
 function shortTs(ts){ return (ts||"").replace("T"," ").slice(5,19); }
 function fullTs(ts){ return (ts||"").replace("T"," ").slice(0,16); }   // 带年：2026-11-03 14:32
 
@@ -683,6 +763,7 @@ document.addEventListener("click", e => {
 function lineChart(series, opts){
   opts = opts || {};
   const yFmt = opts.yFmt || fmtTok;
+  const tickFmt = opts.tickFmt || fmtTickTok;
   const labels = opts.labels || {};
   const rows = series.rows || [];
   const allKeys = series.keys || series.platforms || [];
@@ -693,6 +774,10 @@ function lineChart(series, opts){
   const W = 900, H = 240, P = {l:52, r:14, t:14, b:26};
   let maxV = 1;
   rows.forEach(r => keys.forEach(k => { maxV = Math.max(maxV, Number(r[k]||0)); }));
+  // v2.2.9 R240c：合计虚线 = 各曲线之和，可能大于单条最大值 → 量程要把它算进去
+  // （否则合计线会冲出绘图区上缘被裁掉；生产 30 天视图里就出现过）
+  if(keys.length > 1 && !opts.noTotal)
+    rows.forEach(r => { maxV = Math.max(maxV, Number(r.total || 0)); });
   const iw = W - P.l - P.r, ih = H - P.t - P.b;
   const x = i => P.l + (rows.length <= 1 ? iw/2 : iw * i / (rows.length - 1));
   const y = v => P.t + ih - ih * (v / maxV);
@@ -700,12 +785,17 @@ function lineChart(series, opts){
   for(let i = 0; i <= 4; i++){
     const yy = P.t + ih * i / 4, val = maxV * (1 - i/4);
     g += `<line x1="${P.l}" y1="${yy}" x2="${W-P.r}" y2="${yy}" stroke="#1c2836" stroke-width="1"/>`;
-    g += `<text x="${P.l-8}" y="${yy+4}" fill="#5c7387" font-size="10" text-anchor="end">${yFmt(val)}</text>`;
+    g += `<text x="${P.l-8}" y="${yy+4}" fill="#5c7387" font-size="10" text-anchor="end">${tickFmt(val, tickUnit(maxV))}</text>`;
   }
+  // x 轴标签均匀取 ≤8 个；尾端与上一个标签太近时不再画（v2.2.9 R240 防 12-27 / 12-28 挤在一起）
   const step = Math.max(1, Math.ceil(rows.length / 8));
+  let lastLabeled = -99;
   rows.forEach((r, i) => {
-    if(i % step === 0 || i === rows.length-1)
+    const isLast = i === rows.length - 1;
+    if(i % step === 0 || (isLast && i - lastLabeled >= Math.ceil(step * 0.6))){
       g += `<text x="${x(i)}" y="${H-8}" fill="#5c7387" font-size="10" text-anchor="middle">${r.day.slice(5)}</text>`;
+      lastLabeled = i;
+    }
   });
   const colorOf = k => PALETTE[Math.max(0, allKeys.indexOf(k)) % PALETTE.length];
   let paths = "", legend = "";
@@ -742,8 +832,23 @@ function lineChart(series, opts){
       total = `<path d="${d}" fill="none" stroke="#ffffff26" stroke-width="1.2" stroke-dasharray="4 4"/>`;
     }
   }
-  return `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" preserveAspectRatio="none">${g}${total}${paths}</svg>
-          <div class="legend">${legend}${keys.length>1?'<span><i style="background:#ffffff26"></i>合计（虚线）</span>':""}</div>`;
+  /* v2.2.9 R238：悬浮读数——每天一条透明热区，hover 显示 日期 · 各曲线值（最多 6 条）· 合计 */
+  let hover = "";
+  const bw = rows.length <= 1 ? iw : iw / (rows.length - 1);
+  rows.forEach((r, i) => {
+    const hx = Math.max(P.l, x(i) - bw / 2);
+    const hw = Math.min(W - P.r, x(i) + bw / 2) - hx;
+    if(hw <= 0) return;
+    const parts = keys.slice(0, 6).map(k => `${labels[k] || k} ${yFmt(Number(r[k] || 0))}`);
+    const tail = keys.length > 6 ? ` 等 ${keys.length} 项` : "";
+    const tip = `${r.day} · ${parts.join(" · ")}${tail}`
+      + (keys.length > 1 ? ` · 合计 ${yFmt(Number(r.total || 0))}` : "");
+    hover += `<rect x="${hx.toFixed(1)}" y="${P.t}" width="${Math.max(1, hw).toFixed(1)}" height="${ih}" fill="transparent"><title>${esc(tip)}</title></rect>`;
+  });
+  const totLegend = (keys.length > 1 && !opts.noTotal)
+    ? '<span><i style="background:#ffffff26"></i>合计（虚线）</span>' : "";
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" preserveAspectRatio="none">${g}${total}${paths}${hover}</svg>
+          <div class="legend">${legend}${totLegend}</div>`;
 }
 
 function _pick(dim){
@@ -755,9 +860,22 @@ function _pick(dim){
 function usagePickSync(){
   const cur = _pick("usage");
   const box = $("#usageChart");
-  if(box) box.innerHTML = usageChartHtml();
+  if(box) box.innerHTML = (S.usageView === "stack")
+    ? stackedBarHtml((S.ds && S.ds.usage) || {rows: [], keys: []})
+    : usageChartHtml();
   document.querySelectorAll('tr[data-dim="usage"]').forEach(tr =>
     tr.classList.toggle("sel", cur.indexOf(tr.dataset.k) >= 0));
+}
+/* v2.2.9 R233：聚合明细列头排序（同列再点切升降序） */
+function uSortBy(k){
+  const cur = S.uSort || {k: "total_tokens", d: -1};
+  S.uSort = {k, d: cur.k === k ? -cur.d : -1};
+  renderUsage();
+}
+/* v2.2.9 R239：用量页分区粘性导航跳转 */
+function uScrollTo(id){
+  const el = document.getElementById(id);
+  if(el) el.scrollIntoView({behavior: "smooth", block: "start"});
 }
 function togglePick(el){
   const dim = el.dataset.dim, k = el.dataset.k;
@@ -801,14 +919,16 @@ function costChartHtml(series){
   const mapped = {days: ds.days, keys: keys,
                    rows: (ds.rows || []).map(r => Object.assign({}, r, {total: r.cost}))};
   const sel = _pick("cost");
-  return lineChart(mapped, {yFmt: fmtMoney, noTotal: keys.length <= 1,
+  return lineChart(mapped, {yFmt: fmtMoney, tickFmt: fmtTickMoney, noTotal: keys.length <= 1,
                             selected: sel, clickLegend: true, dim: "cost"});
 }
 
-/* 延迟曲线：每日 平均 / P95 / TTFT 三线（y 轴 ms，无合计线） */
+/* 延迟曲线：每日 平均 / P95 / TTFT 三线（y 轴 ms，无合计线）；
+   v2.2.9 R232：轴刻度统一秒制（原来 0 刻度显示 "0ms"、其余 "26.85s" 混用单位） */
 function latencyChartHtml(data){
   const ds = data || {days: [], rows: [], keys: ["avg","p95","ttft"]};
-  return lineChart(ds, {yFmt: fmtMs, noTotal: true,
+  const secFmt = v => Number(v || 0) === 0 ? "0s" : (Number(v) / 1000).toFixed(2) + "s";
+  return lineChart(ds, {yFmt: secFmt, tickFmt: secFmt, noTotal: true,
     labels: {avg: "平均", p95: "P95", ttft: "TTFT 平均"}});
 }
 
@@ -818,6 +938,7 @@ function stackedBarHtml(series, opts){
   opts = opts || {};
   const dim = opts.dim || "platStack";
   const yFmt = opts.yFmt || fmtTok;
+  const tickFmt = opts.tickFmt || fmtTickTok;
   const labels = opts.labels || {};
   const unit = opts.unit || " tokens";
   const emptyMsg = opts.empty || "这个区间还没有请求记录";
@@ -838,12 +959,16 @@ function stackedBarHtml(series, opts){
   for(let i = 0; i <= 3; i++){
     const yy = P.t + ih * i / 3, val = maxV * (1 - i / 3);
     g += `<line x1="${P.l}" y1="${yy}" x2="${W-P.r}" y2="${yy}" stroke="#1c2836" stroke-width="1"/>`;
-    g += `<text x="${P.l-8}" y="${yy+4}" fill="#5c7387" font-size="10" text-anchor="end">${yFmt(val)}</text>`;
+    g += `<text x="${P.l-8}" y="${yy+4}" fill="#5c7387" font-size="10" text-anchor="end">${tickFmt(val, tickUnit(maxV))}</text>`;
   }
   const step = Math.max(1, Math.ceil(n / 8));
+  let lastLabeled = -99;
   rows.forEach((r, i) => {
-    if(i % step === 0 || i === n - 1)
+    const isLast = i === n - 1;
+    if(i % step === 0 || (isLast && i - lastLabeled >= Math.ceil(step * 0.6))){
       g += `<text x="${P.l + i*bw + bw/2}" y="${H-8}" fill="#5c7387" font-size="10" text-anchor="middle">${r.day.slice(5)}</text>`;
+      lastLabeled = i;
+    }
   });
   let bars = "";
   rows.forEach((r, i) => {
@@ -878,8 +1003,16 @@ function toggleStackPick(k, dim){
 /* 兼容旧调用名 */
 function togglePlatStack(k){ toggleStackPick(k, "platStack"); }
 
+/* 百分比文案：非零但 <1% 显示 <1%（v2.2.9 R240，避免 3 次请求被显示成 0%） */
+function pctStr(frac){ frac = Number(frac || 0);
+  if(frac <= 0) return "0%";
+  if(frac < 0.01) return "<1%";
+  return Math.round(frac * 100) + "%";
+}
+
 /* 环形图：Top N + 其他，中心显合计 */
-function donutHtml(items, centerLabel){
+function donutHtml(items, centerLabel, valFmt){
+  const vf = valFmt || fmtTok;
   const total = items.reduce((a, x) => a + Number(x.v || 0), 0);
   if(!total) return '<div class="empty">这个区间还没有请求记录</div>';
   const R = 55, C = 2 * Math.PI * R;
@@ -888,17 +1021,17 @@ function donutHtml(items, centerLabel){
     const frac = Number(it.v) / total, color = PALETTE[i % PALETTE.length];
     segs += `<circle cx="80" cy="80" r="${R}" fill="none" stroke="${color}" stroke-width="26"
       stroke-dasharray="${(frac*C).toFixed(1)} ${C.toFixed(1)}" stroke-dashoffset="${(-off*C).toFixed(1)}"
-      transform="rotate(-90 80 80)"><title>${esc(it.k)} · ${fmtTok(it.v)} · ${Math.round(frac*100)}%</title></circle>`;
+      transform="rotate(-90 80 80)"><title>${esc(it.k)} · ${vf(it.v)} · ${(frac*100).toFixed(1)}%</title></circle>`;
     off += frac;
   });
   const legend = items.map((it, i) =>
     `<div class="row" style="gap:8px;margin:4px 0"><i style="width:10px;height:10px;border-radius:3px;
       background:${PALETTE[i % PALETTE.length]};flex:none"></i>
       <span class="mono" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(it.k)}">${esc(it.k)}</span>
-      <span class="dim" style="font-size:12px">${Math.round(100 * Number(it.v) / total)}%</span></div>`).join("");
+      <span class="dim" style="font-size:12px;white-space:nowrap">${vf(it.v)} · ${pctStr(Number(it.v) / total)}</span></div>`).join("");
   return `<div style="display:flex;gap:18px;align-items:center;flex-wrap:wrap">
     <svg width="160" height="160" viewBox="0 0 160 160" style="flex:none">${segs}
-      <text x="80" y="76" text-anchor="middle" fill="#fff" font-size="15" font-weight="600">${centerLabel || fmtTok(total)}</text>
+      <text x="80" y="76" text-anchor="middle" fill="#fff" font-size="15" font-weight="600">${centerLabel || vf(total)}</text>
       <text x="80" y="94" text-anchor="middle" fill="#5c7387" font-size="10">合计</text></svg>
     <div style="flex:1;min-width:220px;max-width:420px">${legend}</div></div>`;
 }
@@ -926,13 +1059,13 @@ function heatmapHtml(data){
     <div class="dim" style="font-size:11.5px;margin-top:6px">颜色深浅 = 该星期几该小时的请求量${data.today ? "（当天）" : `（近 ${data.days} 天合并）`}</div></div>`;
 }
 
-/* 结构组成：小组横向条形（协议/流式/状态/思考策略/错误码） */
+/* 结构组成：小组横向条形（协议/流式/状态/思考策略/失败 HTTP 状态） */
 function mixBarRow(title, obj){
   const total = Object.values(obj).reduce((a, v) => a + Number(v || 0), 0) || 1;
   const rows = Object.entries(obj).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).map(([k, v]) =>
     `<div class="row" style="gap:8px;margin:4px 0"><span style="width:92px;font-size:12px">${esc(k)}</span>
       <div class="bar" style="flex:1"><i style="width:${Math.max(2, Math.round(100 * v / total))}%"></i></div>
-      <span class="num dim" style="font-size:12px;width:110px;text-align:right">${nf(v)} · ${Math.round(100 * v / total)}%</span></div>`).join("");
+      <span class="num dim" style="font-size:12px;width:110px;text-align:right">${nf(v)} · ${pctStr(v / total)}</span></div>`).join("");
   return `<div style="margin-bottom:12px"><div style="font-size:12.5px;color:var(--dim);margin-bottom:2px">${title}</div>
     ${rows || '<div class="dim" style="font-size:12px">无记录</div>'}</div>`;
 }
@@ -942,20 +1075,35 @@ function mixPanelHtml(mix){
          mixBarRow("流式 / 普通", mix.by_stream) +
          mixBarRow("请求状态", mix.by_status) +
          mixBarRow("思考策略", mix.by_reasoning) +
-         mixBarRow("错误 HTTP 码", mix.by_http_error);
+         /* v2.2.9 R234：改名——含 200（客户端掐断流 aborted / 上游流中断），不再是「错误 HTTP 码」 */
+         mixBarRow("失败请求的 HTTP 状态（200 = 流被中断）", mix.by_http_error);
 }
 
-/* 错误摘要：Top 原因列表 */
+/* 错误摘要：Top 原因列表；v2.2.9 R240 抽 JSON message + 点行跳请求日志（状态=error，近 7 天） */
+function cleanErr(reason){
+  const s = String(reason || "");
+  for (const key of ["message", "detail"]) {
+    const m = s.match(new RegExp('"' + key + '"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"'));
+    if (m) { try { return JSON.parse('"' + m[1] + '"'); } catch(e) { return m[1]; } }
+  }
+  return s;
+}
+function jumpLogsError(hs){
+  // 200 的失败行是「流被中断」（status=aborted）；其余是 error——按行上的 HTTP 码选对应状态筛选
+  S.logFilters = {status: [String(hs) === "200" ? "aborted" : "error"]};
+  S.logRange = "7d"; S.logDateFrom = ""; S.logDateTo = ""; S.logPage = 1;
+  switchTab("logs");
+}
 function errorsHtml(list){
   if(!list.length) return '<div class="empty">这个区间没有错误，稳得很</div>';
-  const rows = list.map(e => `<tr>
+  const rows = list.map(e => `<tr style="cursor:pointer" title="点击查看请求日志（近 7 天）" onclick="jumpLogsError('${esc(String(e.http_status || ""))}')">
       <td><span class="pill err">${esc(e.http_status || "?")}</span></td>
-      <td class="mono" style="max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(e.reason)}">${esc(e.reason)}</td>
+      <td class="mono" style="max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(e.reason)}">${esc(cleanErr(e.reason))}</td>
       <td class="num"><b>${nf(e.c)}</b></td>
       <td class="num dim">${esc(String(e.last || "").replace("T", " ").slice(5, 16))}</td></tr>`).join("");
   return `<table><thead><tr><th>HTTP</th><th>错误原因</th><th class="num">次数</th><th class="num">末次出现</th></tr></thead>
     <tbody>${rows}</tbody></table>
-    <div class="dim" style="font-size:11.5px;margin-top:6px">按次数取 Top ${list.length}，同一原因不同 HTTP 码分开列</div>`;
+    <div class="dim" style="font-size:11.5px;margin-top:6px">按次数取 Top ${list.length}，同一原因不同 HTTP 码分开列 · 点一行看请求日志（近 7 天；200 行看「中断」）</div>`;
 }
 
 /* 活动柱状图：柱高=该桶 tokens；该桶有错误则红色；悬浮看明细。
@@ -970,7 +1118,7 @@ function hourlyBarHtml(buckets, xLabel, tipLabel, every){
   for(let i = 0; i <= 3; i++){
     const yy = P.t + ih * i / 3, val = maxV * (1 - i / 3);
     g += `<line x1="${P.l}" y1="${yy}" x2="${W-P.r}" y2="${yy}" stroke="#1c2836" stroke-width="1"/>`;
-    g += `<text x="${P.l-8}" y="${yy+4}" fill="#5c7387" font-size="10" text-anchor="end">${fmtTok(val)}</text>`;
+    g += `<text x="${P.l-8}" y="${yy+4}" fill="#5c7387" font-size="10" text-anchor="end">${fmtTickTok(val, tickUnit(maxV))}</text>`;
   }
   buckets.forEach((h, i) => { if(i % every === 0)
     g += `<text x="${P.l + i*bw + bw/2}" y="${H-8}" fill="#5c7387" font-size="10" text-anchor="middle">${xLabel(h)}</text>`; });
@@ -1016,7 +1164,7 @@ function hourlyStackedHtml(buckets, skey, xLabel, tipLabel, every){
   for(let i = 0; i <= 3; i++){
     const yy = P.t + ih * i / 3, val = maxV * (1 - i / 3);
     g += `<line x1="${P.l}" y1="${yy}" x2="${W-P.r}" y2="${yy}" stroke="#1c2836" stroke-width="1"/>`;
-    g += `<text x="${P.l-8}" y="${yy+4}" fill="#5c7387" font-size="10" text-anchor="end">${fmtTok(val)}</text>`;
+    g += `<text x="${P.l-8}" y="${yy+4}" fill="#5c7387" font-size="10" text-anchor="end">${fmtTickTok(val, tickUnit(maxV))}</text>`;
   }
   buckets.forEach((h, i) => { if(i % every === 0)
     g += `<text x="${P.l + i*bw + bw/2}" y="${H-8}" fill="#5c7387" font-size="10" text-anchor="middle">${xLabel(h)}</text>`; });
@@ -1306,6 +1454,53 @@ function bucketOpts(p){
 
 /* ---------------- 概览 ---------------- */
 
+/* v2.2.9 R235：环比徽章。kind="pp" 为成功率百分点差；goodUp=false 表示降了才是好（耗时）。
+   箭头跟随数值方向，颜色（up 绿 / down 红）表示好/坏；极端比值收口（>999% / ≈-100%） */
+function deltaHtml(cur, prev, goodUp, kind){
+  if(prev == null) return "";
+  cur = Number(cur || 0); prev = Number(prev || 0);
+  if(cur === 0 && prev === 0) return "";
+  let txt, cls = "flat", diff;
+  if(kind === "pp"){
+    diff = (cur - prev) * 100;
+    txt = (diff > 0 ? "+" : "") + diff.toFixed(1) + "pp";
+    if(Math.abs(diff) < 0.05) cls = "flat";
+    else cls = (diff > 0) === goodUp ? "up" : "down";
+  } else if(prev === 0){
+    txt = "新增"; diff = cur > 0 ? 1 : 0;
+    cls = cur > 0 ? (goodUp ? "up" : "down") : "flat";
+  } else {
+    diff = (cur - prev) / prev * 100;
+    if(diff >= 999) txt = ">999%";
+    else if(diff <= -99.9) txt = "≈-100%";
+    else txt = (diff > 0 ? "+" : "") + diff.toFixed(1) + "%";
+    if(Math.abs(diff) < 0.5) cls = "flat";
+    else cls = (diff > 0) === goodUp ? "up" : "down";
+  }
+  const arrow = diff > 0 ? "▲" : diff < 0 ? "▼" : "—";
+  return `<span class="delt ${cls}" title="较上一窗口 ${txt}">${arrow} ${txt}</span>`;
+}
+
+/* v2.2.9 R236：运行健康 chips（非零才显示；全正常显示绿色「key 正常」） */
+function healthChipsHtml(h){
+  h = h || {};
+  const items = [];
+  if(h.up_invalid) items.push(`<span class="hchip err" onclick="switchTab('providers')" title="上游 key 最近失败 401/403（长冷 30 分钟）：检查或更换平台 key">上游 key 失效 ${h.up_invalid}</span>`);
+  if(h.up_limited) items.push(`<span class="hchip warn" onclick="switchTab('providers')" title="上游 key 429 限流冷却中（退避）">上游 key 限流中 ${h.up_limited}</span>`);
+  const other = Math.max(0, Number(h.up_cooling || 0) - Number(h.up_invalid || 0) - Number(h.up_limited || 0));
+  if(other) items.push(`<span class="hchip warn" onclick="switchTab('providers')" title="上游 key 5xx / 连接失败冷却中">上游 key 冷却中 ${other}</span>`);
+  if(h.down_exhausted) items.push(`<span class="hchip err" onclick="jumpMyKeys()" title="下游 key 余额已扣成负数：后续请求会被 403 拦截">下游 key 已耗尽 ${h.down_exhausted}</span>`);
+  if(h.down_low) items.push(`<span class="hchip warn" onclick="jumpMyKeys()" title="下游 key 余额不足 ¥1">下游 key 余额不足 ${h.down_low}</span>`);
+  if(!items.length) return `<span class="hchip ok" onclick="switchTab('providers')" title="上游 key 无冷却、下游 key 无余额告警">运行健康 · key 正常</span>`;
+  return items.join("");
+}
+function jumpMyKeys(){
+  switchTab("settings").then(() => {
+    const el = document.getElementById("secMyKeys");
+    if(el) el.scrollIntoView({behavior: "smooth", block: "start"});
+  });
+}
+
 async function renderOverview(){
   const box = $("#tab-overview");
   const ov = S.overview;
@@ -1313,66 +1508,82 @@ async function renderOverview(){
   const t = ov.totals;
   const p = S.ovPeriod || 1;
   const split = S.ovSplit || "platform";
-  // KPI 永远基于今日；活动图按所选时间范围（今日按小时，7/30 天按天）+ 平台/模型维度堆叠；
-  // v1.2.3 起「活跃情况」挪到用量统计页，概览页放「星期 × 时段」热力图（随概览范围 chip 取数）
-  const h1 = await api(`/api/stats/hourly?days=1&group=hour&split=${split}`);
-  const hd = h1.today || h1.total || {requests: 0, errors: 0, avg_latency_ms: 0};
-  // v2.1.0 R172：当天费用分项等式（日历日口径：今日 00:00 起，与「今日请求/今日 tokens」同口径）
-  const pc = await api(`/api/stats/period?days=1&today=1`);
   const rgRange = p === 1 ? "today" : (p === 7 ? "7d" : "30d");
-  // v2.1.0 R175：「今日」chip 热力图走日历日口径（today=1，今日 00:00 起）——
+  // v2.1.0 R175：「今日」chip 热力图走日历日口径（today=1，今日 00:00 起）；
   // 滚动 24h 会把前一天夜间数据混进星期行；近7/30天 chip 保持滚动口径
   const hmUrl = p === 1 ? "/api/stats/heatmap?days=1&today=1" : `/api/stats/heatmap?days=${p}`;
-  const [chart, hm, rg] = p === 1
-    ? await Promise.all([h1, api(hmUrl), api(`/api/stats/regions?range=${rgRange}`)])
-    : await Promise.all([
-        api(`/api/stats/hourly?days=${p}&group=day&split=${split}`),
-        api(hmUrl),
-        api(`/api/stats/regions?range=${rgRange}`),
-      ]);
+  const hUrl = p === 1 ? `/api/stats/hourly?days=1&group=hour&split=${split}`
+                       : `/api/stats/hourly?days=${p}&group=day&split=${split}`;
+  // v2.2.9 R235：pc 带 compare=1 → prev 取昨日同时段（环比徽章）；R234：成功率/中断改用 period（aborted 不算失败）
+  const [chart, pc, hm, rg, rec] = await Promise.all([
+    api(hUrl),
+    api("/api/stats/period?days=1&today=1&compare=1"),
+    api(hmUrl),
+    api(`/api/stats/regions?range=${rgRange}`),
+    api("/api/stats/records?limit=8"),          // v2.2.9 R237：最近请求速览
+  ]);
+  const pv = pc.prev || null;
+  const live = ov.live || {};
+  const [inTok, outTok] = fmtTokPair(t.today_prompt_tokens, t.today_completion_tokens);
   const oc = bucketOpts(p);
   const gran = p === 1 ? "按小时" : (p === 7 ? "近 7 天 · 按天" : "近 30 天 · 按天");
-  const okRate = hd.requests ? (100 * (hd.requests - hd.errors) / hd.requests).toFixed(1) : "100.0";
   const splitChart = split === "none"
     ? hourlyBarHtml(chart.buckets || [], oc.x, oc.tip, oc.every)
     : hourlyStackedHtml(chart.buckets || [], split === "platform" ? "by_platform" : split === "dkey" ? "by_dkey" : "by_model",
                         oc.x, oc.tip, oc.every);
   const hmChart = heatmapHtml(hm);
+  const recRows = (rec.data || []).slice(0, 8).map(r => {
+    const st = r.status === "ok" ? '<span class="pill ok">ok</span>'
+      : r.status === "aborted" ? '<span class="pill warn">中断</span>'
+      : '<span class="pill err">' + esc(r.status || "err") + "</span>";
+    return `<tr onclick="switchTab('logs')" style="cursor:pointer" title="点击查看请求日志">
+      <td class="dim" style="font-size:12px">${esc(shortTs(r.ts))}</td>
+      <td class="mono" style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc((r.platform || "") + "/" + (r.model || ""))}">${esc((r.platform ? r.platform + "/" : "") + (r.model || "-"))}</td>
+      <td>${st}</td>
+      <td class="num">${fmtMs(r.latency_ms)}</td>
+      <td class="num">${fmtTok(r.total_tokens || 0)}</td>
+    </tr>`;
+  }).join("");
   box.innerHTML = `
-    <div class="grid kpis" style="margin-bottom:16px">
-      <div class="kpi"><div class="k">今日请求</div><div class="v">${nf(t.today_requests)}</div>
+    <div class="grid kpis" style="margin-bottom:14px">
+      <div class="kpi"><div class="k">今日请求</div><div class="v">${nf(pc.requests)}${deltaHtml(pc.requests, pv && pv.requests, true)}</div>
         <div class="s">累计 ${nf(t.total_requests)} 次</div></div>
-      <div class="kpi"><div class="k">今日 tokens</div><div class="v">${fmtTok(t.today_tokens)}</div>
-        <div class="s">入 ${fmtTok(t.today_prompt_tokens)} / 出 ${fmtTok(t.today_completion_tokens)}</div></div>
-      <div class="kpi"><div class="k">累计 tokens</div><div class="v">${fmtTok(t.total_tokens)}</div>
-        <div class="s">其中缓存命中 ${fmtTok(t.total_cached_tokens)}</div></div>
-      <div class="kpi"><div class="k">平均耗时</div><div class="v">${fmtMs(hd.avg_latency_ms)}</div>
+      <div class="kpi"><div class="k">今日 tokens</div><div class="v">${fmtTok(pc.tokens)}${deltaHtml(pc.tokens, pv && pv.tokens, true)}</div>
+        <div class="s">入 ${inTok} / 出 ${outTok}</div></div>
+      <div class="kpi"><div class="k">今日费用</div><div class="v" title="全精度 ${fmtMoneyFull(pc.cost)}">${fmtMoney(pc.cost)}${deltaHtml(pc.cost, pv && pv.cost, true)}</div>
+        <div class="s">单次均价 ${fmtMoney(pc.cost_per_request)} · 今日 0 点起</div></div>
+      <div class="kpi"><div class="k">成功率</div><div class="v">${(Number(pc.success_rate || 0) * 100).toFixed(1)}<span class="dim" style="font-size:14px">%</span>${deltaHtml(pc.success_rate, pv && pv.success_rate, true, "pp")}</div>
+        <div class="s">错误 ${nf(pc.errors)} 次${pc.aborted ? " · 中断 " + nf(pc.aborted) : ""}</div></div>
+      <div class="kpi"><div class="k">平均耗时</div><div class="v">${fmtMs(pc.avg_latency_ms)}${deltaHtml(pc.avg_latency_ms, pv && pv.avg_latency_ms, false)}</div>
         <div class="s">今日均值 · 整体 ${fmtMs(t.avg_latency_ms)}</div></div>
-      <div class="kpi"><div class="k">成功率</div><div class="v">${okRate}<span class="dim" style="font-size:14px">%</span></div>
-        <div class="s">今日错误 ${nf(hd.errors)}</div></div>
-      <div class="kpi"><div class="k">上游平台</div><div class="v">${nf(ov.enabled_providers)}<span class="dim" style="font-size:14px"> / ${nf(ov.providers)}</span></div>
-        <div class="s">可用模型 ${nf(ov.models)} 个</div></div>
-      <div class="kpi"><div class="k">实时语音</div><div class="v">${nf((ov.live||{}).turns||0)}</div>
-        <div class="s">live 轮次 · 时长 ${Math.round((ov.live||{}).seconds||0)}s · ${fmtMoney((ov.live||{}).cost||0)}</div></div>
+    </div>
+    <!-- v2.2.9 R231：原 7 卡里混口径的累计/平台/实时语音收进第二行紧凑状态条；R236 运行健康 chips -->
+    <div class="statusbar">
+      <span>累计请求 <b>${nf(t.total_requests)}</b></span>
+      <span>累计 tokens <b>${fmtTok(t.total_tokens)}</b>（缓存命中 ${fmtTok(t.total_cached_tokens)}）</span>
+      <span>可用平台 <b>${nf(ov.enabled_providers)}</b> / ${nf(ov.providers)} · 模型 <b>${nf(ov.models)}</b></span>
+      <span title="live 实时语音会话（仅成功）· 全量累计">实时语音 <b>${nf(live.turns || 0)}</b> 轮 · ${fmtDur(live.seconds || 0)} · <b title="全精度 ${fmtMoneyFull(live.cost || 0)}">${fmtMoney(live.cost || 0)}</b></span>
+      <span class="sbsep"></span>
+      ${healthChipsHtml(ov.health)}
     </div>
     <!-- v2.1.0 R172 / v2.1.1 R177：当天费用分项等式（5 分项在左，+ / = 显式关系；日历日今日 00:00 起） -->
     <div class="costeq" style="margin:0 0 16px">
-      <div class="kpi"><div class="k">请求费用</div><div class="v">${fmtMoney(pc.cost_req||0)}</div>
+      <div class="kpi"><div class="k">请求费用</div><div class="v" title="${fmtMoneyFull(pc.cost_req || 0)}">${fmtMoney(pc.cost_req||0)}</div>
         <div class="s">请求费 ¥/次 × 成功次数</div></div>
       <div class="op">+</div>
-      <div class="kpi"><div class="k">输入token费用</div><div class="v">${fmtMoney(pc.cost_input||0)}</div>
+      <div class="kpi"><div class="k">输入token费用</div><div class="v" title="${fmtMoneyFull(pc.cost_input || 0)}">${fmtMoney(pc.cost_input||0)}</div>
         <div class="s">输入费 ¥/1K ×（输入−缓存命中）</div></div>
       <div class="op">+</div>
-      <div class="kpi"><div class="k">输出token费用</div><div class="v">${fmtMoney(pc.cost_output||0)}</div>
+      <div class="kpi"><div class="k">输出token费用</div><div class="v" title="${fmtMoneyFull(pc.cost_output || 0)}">${fmtMoney(pc.cost_output||0)}</div>
         <div class="s">输出费 ¥/1K × 输出</div></div>
       <div class="op">+</div>
-      <div class="kpi"><div class="k">缓存命中费用</div><div class="v">${fmtMoney(pc.cost_cache||0)}</div>
+      <div class="kpi"><div class="k">缓存命中费用</div><div class="v" title="${fmtMoneyFull(pc.cost_cache || 0)}">${fmtMoney(pc.cost_cache||0)}</div>
         <div class="s">缓存费 ¥/1K × 缓存命中</div></div>
       <div class="op">+</div>
-      <div class="kpi"><div class="k">秒费</div><div class="v">${fmtMoney(pc.cost_second||0)}</div>
+      <div class="kpi"><div class="k">秒费</div><div class="v" title="${fmtMoneyFull(pc.cost_second || 0)}">${fmtMoney(pc.cost_second||0)}</div>
         <div class="s">单价 ¥/秒 × 视频/转写/Live 会话时长（非文本）</div></div>
       <div class="op eq">=</div>
-      <div class="kpi total"><div class="k">当天费用</div><div class="v">${fmtMoney(pc.cost)}</div>
+      <div class="kpi total"><div class="k">当天费用</div><div class="v" title="${fmtMoneyFull(pc.cost || 0)}">${fmtMoney(pc.cost)}</div>
         <div class="s">单次均价 ${fmtMoney(pc.cost_per_request)} · 今日 0 点起 · 成功才计费</div></div>
     </div>
     <div class="split ov">
@@ -1400,6 +1611,14 @@ async function renderOverview(){
       </h2>
       ${splitChart}
       </div>
+    </div>
+    <div class="panel">
+      <h2>最近请求 <small>最新 8 条 · 点行或右侧按钮进请求日志</small>
+        <span style="flex:1"></span>
+        <button class="btn sm" onclick="switchTab('logs')">查看全部 →</button>
+      </h2>
+      ${recRows ? `<div class="tw"><table><thead><tr><th>时间</th><th>平台 / 模型</th><th>状态</th><th class="num">耗时</th><th class="num">tokens</th></tr></thead><tbody>${recRows}</tbody></table></div>`
+        : '<div class="empty">还没有请求记录</div>'}
     </div>
     <div class="panel">
       <h2>地域访问地图 <small>按客户端 IP 定位 · ${gran}</small></h2>
@@ -2381,17 +2600,23 @@ async function renderUsage(){
   const uDaysTitle = (S.uFrom || S.uTo)
     ? 'title="自定义区间生效中：点「近 N 天」回到滚动窗口（清空日历）"'
     : "";
-  const [sum, series, period, latency, act, mix, errors, byModel, seriesPlat, cost] = await Promise.all([
+  // v2.2.9 R237：本月至今（from=月初）→ 区间费用卡的「本月至今 / 估全月」
+  const _now = new Date();
+  const monthStart = `${_now.getFullYear()}-${String(_now.getMonth() + 1).padStart(2, "0")}-01`;
+  // v2.2.9 R235：period 带 compare=1 → prev（上一等长窗口）供 KPI 环比；
+  // v2.2.9 R237：「模型分布·按费用」直接用 byModel 行里的 cost（R233 summary 已带）——
+  // 与「区间费用」同口径，且省一次 cost 请求（cost 的按天桶与滚动 N 天边界差一天，合计会对不上）
+  const [sum, series, period, latency, act, mix, errors, byModel, cost, monthP] = await Promise.all([
     api(`/api/stats/summary?${pqs}&group_by=${group}`),
     api(`/api/stats/series?${pqs}&group_by=${seriesGroup}`),
-    api(`/api/stats/period?${pqs}`),
+    api(`/api/stats/period?${pqs}&compare=1`),
     api(`/api/stats/latency?${pqs}`),
     api(`/api/stats/year?year=${yrU}`),
     api(`/api/stats/mix?${pqs}`),
     api(`/api/stats/errors?${pqs}&limit=8`),
     api(`/api/stats/summary?${pqs}&group_by=model_only`),
-    api(`/api/stats/series?${pqs}&group_by=platform`),
     api(`/api/stats/cost?${pqs}&group_by=${costGroup}`),
+    api(`/api/stats/period?from=${monthStart}`),
   ]);
   S.ds = S.ds || {};
   S.ds.usage = series;
@@ -2400,34 +2625,90 @@ async function renderUsage(){
   if(S.usagePickGroup !== group){ pickBox.length = 0; S.usagePickGroup = group; }
   const sel = pickBox;
   const pickable = seriesGroup === group;
-  const rows = sum.data || [];
+  const rawRows = sum.data || [];
   const totals = sum.totals || {};
-  const totalTok = Math.max(1, rows.reduce((a, r) => a + Number(r.total_tokens||0), 0));
+  const totalTok = Math.max(1, rawRows.reduce((a, r) => a + Number(r.total_tokens||0), 0));
+  const totalCost = rawRows.reduce((a, r) => a + Number(r.cost||0), 0);
   const p = period || {};
+  const pv = p.prev || null;
   const pct = (x) => ((Number(x) || 0) * 100).toFixed(1);
   const mrows = byModel.data || [];
-  const donutItems = mrows.slice(0, 8).map(r => ({k: String(r.k || ""), v: r.total_tokens}));
-  const restTok = mrows.slice(8).reduce((a, r) => a + Number(r.total_tokens || 0), 0);
-  if(restTok > 0) donutItems.push({k: "其他", v: restTok});
+  // v2.2.9 R233：排序态（点表头切换升降序；默认 合计 tokens 降序）
+  const sortK = (S.uSort && S.uSort.k) || "total_tokens";
+  const sortD = (S.uSort && S.uSort.d) || -1;
+  const rows = rawRows.slice().sort((a, b) => {
+    const va = Number(a[sortK] || 0), vb = Number(b[sortK] || 0);
+    if(va !== vb) return (va - vb) * sortD;
+    return String(a.k || "").localeCompare(String(b.k || ""));
+  });
+  const sortTh = (k, label, hint) => `<th class="num sortable${sortK === k ? " on" : ""}" onclick="uSortBy('${k}')" title="${(hint ? hint + " · " : "")}点击按${label}排序">${label}<span class="sar">${sortK === k ? (sortD > 0 ? "▲" : "▼") : "⇅"}</span></th>`;
   const table = rows.map(r => {
-    const k = String(r.k == null ? "" : r.k);
-    const on = sel.indexOf(k) >= 0;
+    const k0 = String(r.k == null ? "" : r.k);
+    const kDisp = k0 === "" ? (group === "platform" ? "（未路由）" : "（未记录）") : k0;
+    const on = sel.indexOf(k0) >= 0;
     const attrs = pickable
-      ? `class="${on ? "sel" : ""}" style="cursor:pointer" data-dim="usage" data-k="${esc(k)}" onclick="togglePick(this)" title="点一下只看这条曲线"`
+      ? `class="${on ? "sel" : ""}" style="cursor:pointer" data-dim="usage" data-k="${esc(k0)}" onclick="togglePick(this)" title="点一下只看这条曲线"`
       : "";
-    return `<tr ${attrs}><td class="mono">${esc(k)}</td>
+    const rCost = Number(r.cost || 0);
+    const share = Number(r.total_tokens || 0) / totalTok;
+    const cShare = totalCost > 0 ? rCost / totalCost : 0;
+    const ab = Number(r.aborted || 0);
+    return `<tr ${attrs}><td class="mono">${esc(kDisp)}</td>
       <td class="num">${nf(r.requests)}</td>
       <td class="num">${nf(r.prompt_tokens)}</td>
       <td class="num">${nf(r.completion_tokens)}</td>
       <td class="num">${nf(r.cached_tokens)}</td>
       <td class="num"><b>${nf(r.total_tokens)}</b></td>
-      <td style="width:16%"><div class="bar"><i style="width:${Math.max(2,Math.round(r.total_tokens/totalTok*100))}%"></i></div></td>
+      <td><div class="pctcell"><div class="bar"><i style="width:${Math.max(2, Math.round(share * 100))}%"></i></div><span>${pctStr(share)}</span></div></td>
+      <td class="num" title="全精度 ${fmtMoneyFull(rCost)}">${fmtMoney(rCost)}${totalCost > 0 ? `<div class="dim" style="font-size:11px">${pctStr(cShare)}</div>` : ""}</td>
       <td class="num">${fmtMs(r.avg_latency_ms)}</td>
-      <td class="num">${r.errors ? '<span class="pill err">'+r.errors+'</span>' : '<span class="pill ok">0</span>'}</td>
+      <td class="num">${r.errors ? '<span class="pill err">'+r.errors+'</span>' : '<span class="pill ok">0</span>'}${ab ? '<div class="dim" style="font-size:11px" title="客户端中断（aborted）不计入错误">中断 '+ab+'</div>' : ""}</td>
     </tr>`;
   }).join("");
+  // v2.2.9 R237：模型分布三维度（tokens / 费用 / 请求数）
+  const donutDim = S.donutDim || "tokens";
+  let dItems;
+  if(donutDim === "cost"){
+    dItems = mrows.map(r => [String(r.k || ""), Number(r.cost || 0)]);
+  } else if(donutDim === "requests"){
+    dItems = mrows.map(r => [String(r.k || ""), Number(r.requests || 0)]);
+  } else {
+    dItems = mrows.map(r => [String(r.k || ""), Number(r.total_tokens || 0)]);
+  }
+  dItems = dItems.filter(x => Number(x[1]) > 0);   // 0 值不进环形图/图例（省出 Top 8 名额）
+  dItems.sort((a, b) => b[1] - a[1]);
+  const donutItems = dItems.slice(0, 8).map(([k, v]) => ({k, v}));
+  const restV = dItems.slice(8).reduce((a, x) => a + Number(x[1] || 0), 0);
+  if(restV > 0) donutItems.push({k: "其他", v: restV});
+  // v2.2.9 R237：区间日均 / 本月至今 / 估全月
+  const rangeDays = (() => {
+    if(S.uFrom || S.uTo){
+      const a = new Date((S.uFrom || S.uTo) + "T00:00:00"), b = new Date((S.uTo || S.uFrom) + "T00:00:00");
+      return Math.max(1, Math.round((b - a) / 86400000) + 1);
+    }
+    return Math.max(1, Number(days) || 30);
+  })();
+  const dailyAvg = Number(p.cost || 0) / rangeDays;
+  const mtdCost = Number((monthP || {}).cost || 0);
+  const dayOfMonth = _now.getDate();
+  const daysInMonth = new Date(_now.getFullYear(), _now.getMonth() + 1, 0).getDate();
+  const monthEst = dayOfMonth > 0 ? mtdCost / dayOfMonth * daysInMonth : 0;
+  const view = S.usageView || "line";
+  const firstCol = {day:"日期", format:"协议", key:"平台 · API Key", account:"账号", model_only:"模型", dkey:"下游 key"}[group]
+                 || (group === "platform" ? "平台" : "平台 / 模型");
   box.innerHTML = `
-    <div class="panel">
+    <div class="unanchor" id="unanchor">
+      <span class="dim" style="font-size:11.5px;margin:0 4px 0 2px">分区</span>
+      <button onclick="uScrollTo('sec-usage-top')">总览</button>
+      <button onclick="uScrollTo('sec-usage-detail')">聚合明细</button>
+      <button onclick="uScrollTo('sec-usage-trend')">趋势</button>
+      <button onclick="uScrollTo('sec-usage-cost')">费用</button>
+      <button onclick="uScrollTo('sec-usage-perf')">性能与活跃</button>
+      <button onclick="uScrollTo('sec-usage-struct')">结构</button>
+      <span style="flex:1"></span>
+      <span class="dim" style="font-size:11.5px">${usageRangeLabel()}</span>
+    </div>
+    <div class="panel" id="sec-usage-top">
       <h2>用量统计 <small>${usageRangeLabel()} · 多维分析${S.uDateWarn ? ` · ${S.uDateWarn}` : ""}</small>
         <span style="flex:1"></span>
         <select id="uDays" style="width:120px${(S.uFrom || S.uTo) ? ";opacity:.45" : ""}"
@@ -2447,60 +2728,81 @@ async function renderUsage(){
         <a class="btn sm" href="${BASE}/api/stats/export.csv?${pqs}" onclick="return downloadCsv(event)">导出 CSV</a>
       </h2>
       <div class="grid kpis">
-        <div class="kpi"><div class="k">区间请求</div><div class="v">${nf(p.requests)}</div>
+        <div class="kpi"><div class="k">区间请求</div><div class="v">${nf(p.requests)}${deltaHtml(p.requests, pv && pv.requests, true)}</div>
           <div class="s">累计 ${nf(totals.total_requests)}</div></div>
-        <div class="kpi"><div class="k">区间 tokens</div><div class="v">${fmtTok(p.tokens)}</div>
+        <div class="kpi"><div class="k">区间 tokens</div><div class="v">${fmtTok(p.tokens)}${deltaHtml(p.tokens, pv && pv.tokens, true)}</div>
           <div class="s">缓存命中 ${fmtTok(p.cached_tokens)} · 推理 ${fmtTok(p.reasoning_tokens)}</div></div>
-        <div class="kpi"><div class="k">平均耗时</div><div class="v">${fmtMs(p.avg_latency_ms)}</div>
+        <div class="kpi"><div class="k">平均耗时</div><div class="v">${fmtMs(p.avg_latency_ms)}${deltaHtml(p.avg_latency_ms, pv && pv.avg_latency_ms, false)}</div>
           <div class="s">P95 ${fmtMs(p.p95_latency_ms)} · TTFT ${fmtMs(p.avg_ttft_ms)}</div></div>
         <div class="kpi"><div class="k">缓存命中率</div><div class="v">${pct(p.cache_rate)}<span class="dim" style="font-size:14px">%</span></div>
           <div class="s">cached / total tokens</div></div>
-        <div class="kpi"><div class="k">成功率</div><div class="v">${pct(p.success_rate)}<span class="dim" style="font-size:14px">%</span></div>
-          <div class="s">错误 ${nf(p.errors)} 次</div></div>
+        <div class="kpi"><div class="k">成功率</div><div class="v">${pct(p.success_rate)}<span class="dim" style="font-size:14px">%</span>${deltaHtml(p.success_rate, pv && pv.success_rate, true, "pp")}</div>
+          <div class="s">错误 ${nf(p.errors)} 次${p.aborted ? " · 中断 " + nf(p.aborted) : ""}</div></div>
         <div class="kpi"><div class="k">流式占比</div><div class="v">${pct(p.stream_rate)}<span class="dim" style="font-size:14px">%</span></div>
           <div class="s">流式 ${nf(p.stream_requests)} 次</div></div>
       </div>
       <!-- v2.1.0 R171 / v2.1.1 R177：费用分项等式（5 分项在「区间费用」左边，+ / = 显式展示关系；
            分项小计 = 对应价格条目 × 区间用量，成功调用才计费，未配价格 = 0） -->
       <div class="costeq">
-        <div class="kpi"><div class="k">请求费用</div><div class="v">${fmtMoney(p.cost_req||0)}</div>
+        <div class="kpi"><div class="k">请求费用</div><div class="v" title="${fmtMoneyFull(p.cost_req || 0)}">${fmtMoney(p.cost_req||0)}</div>
           <div class="s">请求费 ¥/次 × 成功次数</div></div>
         <div class="op">+</div>
-        <div class="kpi"><div class="k">输入token费用</div><div class="v">${fmtMoney(p.cost_input||0)}</div>
+        <div class="kpi"><div class="k">输入token费用</div><div class="v" title="${fmtMoneyFull(p.cost_input || 0)}">${fmtMoney(p.cost_input||0)}</div>
           <div class="s">输入费 ¥/1K ×（输入−缓存命中）</div></div>
         <div class="op">+</div>
-        <div class="kpi"><div class="k">输出token费用</div><div class="v">${fmtMoney(p.cost_output||0)}</div>
+        <div class="kpi"><div class="k">输出token费用</div><div class="v" title="${fmtMoneyFull(p.cost_output || 0)}">${fmtMoney(p.cost_output||0)}</div>
           <div class="s">输出费 ¥/1K × 输出</div></div>
         <div class="op">+</div>
-        <div class="kpi"><div class="k">缓存命中费用</div><div class="v">${fmtMoney(p.cost_cache||0)}</div>
+        <div class="kpi"><div class="k">缓存命中费用</div><div class="v" title="${fmtMoneyFull(p.cost_cache || 0)}">${fmtMoney(p.cost_cache||0)}</div>
           <div class="s">缓存费 ¥/1K × 缓存命中</div></div>
         <div class="op">+</div>
-        <div class="kpi"><div class="k">秒费</div><div class="v">${fmtMoney(p.cost_second||0)}</div>
+        <div class="kpi"><div class="k">秒费</div><div class="v" title="${fmtMoneyFull(p.cost_second || 0)}">${fmtMoney(p.cost_second||0)}</div>
           <div class="s">单价 ¥/秒 × 视频/转写/Live 会话时长（非文本）</div></div>
         <div class="op eq">=</div>
-        <div class="kpi total"><div class="k">区间费用</div><div class="v">${fmtMoney(p.cost)}</div>
-          <div class="s">单次均价 ${fmtMoney(p.cost_per_request)} · 成功调用才计费</div></div>
+        <div class="kpi total"><div class="k">区间费用</div><div class="v" title="全精度 ${fmtMoneyFull(p.cost || 0)}">${fmtMoney(p.cost)}${deltaHtml(p.cost, pv && pv.cost, true)}</div>
+          <div class="s">单次均价 ${fmtMoney(p.cost_per_request)} · 日均 ${fmtMoney(dailyAvg)} · 本月至今 ${fmtMoney(mtdCost)}（估全月 ${fmtMoney(monthEst)}）</div></div>
       </div>
     </div>
-    <div class="panel">
-      <h2>聚合明细 <small>按平台 / 模型 / API Key / 账号 / 天 / 协议</small>
+    <div class="panel" id="sec-usage-detail">
+      <h2>聚合明细 <small>按平台 / 平台+模型 / 模型 / API Key / 下游 key / 账号 / 天 / 协议 · 点列头排序</small>
         <span style="flex:1"></span>
         <select id="uGroup" style="width:150px" onchange="S.usageGroup=this.value;S.usagePickGroup=null;renderUsage()">
           ${usageGroups().map(([v,l]) => `<option value="${v}" ${group===v?"selected":""}>${l}</option>`).join("")}
         </select>
       </h2>
-      ${rows.length ? `<table><thead><tr><th>${{day:"日期",format:"协议",key:"平台 · API Key",account:"账号",model_only:"模型"}[group] || "平台 / 模型"}</th>
-        <th class="num">请求</th><th class="num">输入</th><th class="num">输出</th>
-        <th class="num">缓存命中</th><th class="num">合计</th><th>占比</th>
-        <th class="num">平均耗时</th><th class="num">错误</th></tr></thead><tbody>${table}</tbody></table>`
+      ${rows.length ? `<div class="tw"><table><thead><tr><th>${firstCol}</th>
+        ${sortTh("requests", "请求")}<th class="num" title="输入 tokens（含缓存命中）">输入</th><th class="num">输出</th>
+        <th class="num" title="缓存命中 tokens（是输入的子集）">缓存命中</th>
+        ${sortTh("total_tokens", "合计", "合计 = 输入 + 输出（缓存命中已含在输入里）")}
+        <th title="该行 tokens ÷ 全部行 tokens 合计">占比</th>
+        ${sortTh("cost", "费用", "区间内成功计费合计（元）")}
+        ${sortTh("avg_latency_ms", "平均耗时")}<th class="num">错误</th></tr></thead><tbody>${table}</tbody></table></div>`
         : '<div class="empty">这个区间还没有请求记录</div>'}
-      ${pickable && rows.length ? '<div class="dim" style="font-size:12px;margin-top:8px">点表格任意一行或下方曲线图例可以只看那条曲线，点多行同时对比；再点一次取消。</div>' : ""}
+      ${pickable && rows.length ? '<div class="dim" style="font-size:12px;margin-top:8px">点表格任意一行或下方曲线图例可以只看那条曲线，点多行同时对比；再点一次取消。合计 = 输入 + 输出，缓存命中已含在输入里。</div>' : ""}
     </div>
-    <div class="panel"><h2>每日 token 曲线
-        <small>${sel.length ? "已选 " + sel.length + " 条 · 点下方图例可取消" : "点下方图例或上面聚合明细的行来筛选"}</small>
-      </h2>
-      <div id="usageChart">${usageChartHtml()}</div></div>
-    <div class="split">
+    <div class="split tr" id="sec-usage-trend">
+      <div class="panel"><h2>每日 tokens
+          <small>${view === "stack" ? "按当前「聚合明细」维度堆叠 · 点图例只看某项" : (sel.length ? "已选 " + sel.length + " 条 · 点下方图例可取消" : "点下方图例或上面聚合明细的行来筛选")}</small>
+          <span style="flex:1"></span>
+          <span class="chips" style="margin:0">
+            <button class="chip${view === "line" ? " on" : ""}" onclick="S.usageView='line';renderUsage()">折线</button>
+            <button class="chip${view === "stack" ? " on" : ""}" onclick="S.usageView='stack';renderUsage()">堆叠</button>
+          </span>
+        </h2>
+        <div id="usageChart">${view === "stack" ? stackedBarHtml(series) : usageChartHtml()}</div></div>
+      <div class="panel">
+        <h2>模型分布 <small>${donutDim === "cost" ? "按费用" : donutDim === "requests" ? "按请求数" : "按 tokens"} · Top 8</small>
+          <span style="flex:1"></span>
+          <span class="donutchips">
+            <button class="chip${donutDim === "tokens" ? " on" : ""}" onclick="S.donutDim='tokens';renderUsage()">按 tokens</button>
+            <button class="chip${donutDim === "cost" ? " on" : ""}" onclick="S.donutDim='cost';renderUsage()">按费用</button>
+            <button class="chip${donutDim === "requests" ? " on" : ""}" onclick="S.donutDim='requests';renderUsage()">按请求</button>
+          </span>
+        </h2>
+        ${donutHtml(donutItems, null, donutDim === "cost" ? fmtMoney : donutDim === "requests" ? nf : fmtTok)}
+      </div>
+    </div>
+    <div class="split" id="sec-usage-cost">
       <div class="panel">
         <h2>每日费用 <small>成功调用按配置价格计费（元）· 维度跟随「聚合明细」：${costGroupLabel}${(group==="day"||group==="format") ? "（按天/按协议不适用费用）" : ""} · 点图例只看某项</small>
           ${(S.pick && S.pick.cost || []).length ? '<button class="btn sm" onclick="S.pick.cost=[];renderUsage()">重置</button>' : ""}
@@ -2508,31 +2810,19 @@ async function renderUsage(){
         <div id="costChart">${costChartHtml(cost)}</div>
       </div>
       <div class="panel">
-        <h2>费用构成 <small>每日 请求费 / 输入 / 缓存命中 / 输出 / 秒费 堆叠（元）</small>
+        <h2>费用构成 <small>每日 请求费 / 输入 / 缓存命中 / 输出 / 秒费 堆叠（元，为 0 的项不显示）</small>
           ${(S.pick && S.pick.costStack || []).length ? '<button class="btn sm" onclick="S.pick.costStack=[];renderUsage()">重置</button>' : ""}
         </h2>
         ${stackedBarHtml({days: cost.days || [], keys: ["cost_req","cost_input","cost_cache","cost_output","cost_second"],
                           rows: cost.rows || []},
-          {dim: "costStack", yFmt: fmtMoney, unit: "",
+          {dim: "costStack", yFmt: fmtMoney, tickFmt: fmtTickMoney, unit: "",
            labels: {cost_req: "请求费", cost_input: "输入", cost_cache: "缓存命中", cost_output: "输出", cost_second: "秒费"},
            empty: "该区间还没有费用记录"})}
       </div>
     </div>
-    <div class="split">
+    <div class="split" id="sec-usage-perf">
       <div class="panel">
-        <h2>每日 tokens <small>按上游平台堆叠 · 点图例只看该平台</small>
-          ${(S.pick && S.pick.platStack || []).length ? '<button class="btn sm" onclick="S.pick.platStack=[];renderUsage()">重置</button>' : ""}
-        </h2>
-        ${stackedBarHtml(seriesPlat)}
-      </div>
-      <div class="panel">
-        <h2>模型分布 <small>按 tokens · Top 8</small></h2>
-        ${donutHtml(donutItems)}
-      </div>
-    </div>
-    <div class="split">
-      <div class="panel">
-        <h2>延迟曲线 <small>每日 平均 / P95 / TTFT · 仅成功请求</small></h2>
+        <h2>延迟曲线 <small>每日 平均 / P95 / TTFT（秒）· 仅成功请求</small></h2>
         ${latencyChartHtml(latency)}
       </div>
       <div class="panel">
@@ -2543,9 +2833,9 @@ async function renderUsage(){
         ${yearlyActivityHtml(act)}
       </div>
     </div>
-    <div class="split">
+    <div class="split" id="sec-usage-struct">
       <div class="panel">
-        <h2>结构组成 <small>协议 / 流式 / 状态 / 思考策略 / 错误码</small></h2>
+        <h2>结构组成 <small>协议 / 流式 / 状态 / 思考策略 / 失败 HTTP 状态</small></h2>
         ${mixPanelHtml(mix)}
       </div>
       <div class="panel">
@@ -3484,7 +3774,7 @@ async function renderSettings(){
       </div>
     </div>`;
   box.innerHTML = `
-    <div class="panel">
+    <div class="panel" id="secMyKeys">
       <h2>${ro ? "API Key · " + esc(s.viewing_user.email) + " <small>只读（管理员视角）</small>"
                : (agg ? "我的 API Key <small>全部账号 · 下游客户端用这个连中转站</small>"
                       : "我的 API Key <small>下游客户端用这个连中转站</small>")}

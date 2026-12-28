@@ -7583,12 +7583,12 @@ def test_r218_live_summary_kpi(client, hdr):
     # 用与同测 cost 断言同款的 1e-6 容差
     assert abs((after["cost"] - before["cost"]) - 3.0) < 1e-6, (before, after)  # +¥3.0
 
-    # 前端锚点：概览 KPI 网格有「实时语音」tile（读 ov.live，缺省兜底）
+    # 前端锚点（v2.2.9 R231：实时语音从 KPI 卡移入概览第二行状态条 .statusbar，读 ov.live 缺省兜底）
     from pathlib import Path
     html = (Path(__file__).resolve().parent.parent / "app" / "static" / "index.html")
     html = html.read_text(encoding="utf-8")
-    assert "<div class=\"k\">实时语音</div>" in html, "index.html 缺「实时语音」KPI tile"
-    assert "(ov.live||{}).turns" in html, "KPI tile 未读 ov.live.turns（缺兜底）"
+    assert "实时语音 <b>${nf(live.turns || 0)}</b>" in html, "index.html 缺「实时语音」状态条项"
+    assert "const live = ov.live || {};" in html, "状态条未读 ov.live（缺兜底）"
 
 
 # ---------------------------------------------------------------- R221 WS 也走 base_path（前缀 /llmrelay/v1/live 不再 403）（v2.2.5）
@@ -8297,3 +8297,180 @@ def test_r229_aggregate_weight_persist(client, hdr, upstream_port):
             client.delete(f"/api/aggregates/{n}", headers=hdr)
         for plat in ("r229a", "r229b", "r229c"):
             client.delete(f"/api/providers/{plat}", headers=hdr)
+
+
+# ---------------------------------------------------------------- v2.2.9 概览/用量数据展示优化（R230–R241）
+def _v229_html():
+    from pathlib import Path
+    return (Path(__file__).resolve().parent.parent / "app" / "static" / "index.html").read_text(encoding="utf-8")
+
+
+def test_r230_r241_frontend_anchors():
+    """v2.2.9 概览/用量数据展示优化的前端锚点（R230–R241）。
+    R230 金额自适应精度 / R231 概览 KPI 分层 + 状态条 + 状态条单位 / R232 延迟轴统一秒制 + 合计图例受 noTotal 控 /
+    R233 明细可排序 + 占比数字 +（未路由）/ R235 环比徽章 / R236 健康 chips / R237 模型分布三维度 + 本月至今 /
+    R238 每日 tokens 折线/堆叠切换 + 悬浮读数 / R239 分区粘性导航 / R240 刻度取整 + x 轴防重叠 + <1% + 错误原因抽 message /
+    R241 main 1440 居中。"""
+    h = _v229_html()
+    need = [
+        # R230 金额自适应精度（>=1 两位 / <1 最多四位 / <0.0001 显 <¥0.0001 / hover 全精度）
+        'if(a < 0.0001) return sign + "<¥0.0001";',
+        "maximumFractionDigits: a >= 1 ? 2 : 4}",
+        "function fmtMoneyFull(", "function fmtTickTok(", "function fmtTickMoney(",
+        # R231 KPI 分层 + 第二行状态条 + 同行单位统一
+        "function fmtTokPair(", "function fmtDur(", 'class="statusbar"',
+        '<div class="k">今日费用</div>', "实时语音 <b>${nf(live.turns || 0)}</b>",
+        "const live = ov.live || {};",
+        # R232 延迟轴统一秒制 + 幽灵「合计（虚线）」图例受 noTotal 控制
+        'const secFmt = v => Number(v || 0) === 0 ? "0s"',
+        "noTotal: true",
+        "const totLegend = (keys.length > 1 && !opts.noTotal)",
+        # R233 聚合明细：列头排序 + 占比数字 + 空平台名 + 费用列
+        "function uSortBy(", "num sortable", "pctcell", "（未路由）", "全精度 ${fmtMoneyFull(rCost)}",
+        # R234 失败 HTTP 状态改名（200 = 流被中断）
+        "失败请求的 HTTP 状态（200 = 流被中断）",
+        # R235 环比徽章 + compare=1
+        "function deltaHtml(", "compare=1", 'class="delt ${cls}"',
+        # R236 运行健康 chips
+        "function healthChipsHtml(", "up_invalid", "down_exhausted",
+        # R237 模型分布三维度 + 日均/本月至今/估全月
+        "S.donutDim", "按费用", "group_by=model_only", "本月至今", "估全月",
+        # R238 每日 tokens 折线/堆叠切换 + 悬浮读数
+        "S.usageView", "stackedBarHtml(series)", 'fill="transparent"><title>${esc(tip)}</title></rect>',
+        # R239 分区粘性导航
+        'class="unanchor"', "function uScrollTo(", 'id="sec-usage-detail"', 'id="sec-usage-perf"',
+        # R240 刻度取整 + x 轴防重叠 + 小占比 <1% + 错误摘要抽 message 可点跳日志
+        "function pctStr(", 'return "<1%";', "function cleanErr(", "function jumpLogsError(",
+        "lastLabeled",
+        # R240b/c：整条轴统一量级单位；合计虚线计入量程；环形图过滤 0 值
+        "function tickUnit(", "tickFmt(val, tickUnit(maxV))", "fmtTickTok(val, tickUnit(maxV))",
+        "maxV = Math.max(maxV, Number(r.total || 0));",
+        "dItems = dItems.filter(x => Number(x[1]) > 0);",
+        # R235b：箭头跟数值方向、颜色表好坏；deltaHtml 极端比值收口
+        'const arrow = diff > 0 ? "▲" : diff < 0 ? "▼" : "—";',
+        'if(diff >= 999) txt = ">999%";',
+        # R235：错误摘要点击按 HTTP 码分流（200 → aborted 筛选）
+        'String(hs) === "200" ? "aborted" : "error"',
+        # R241 main 1440 居中
+        "max-width:1440px;margin:0 auto",
+    ]
+    miss = [x for x in need if x not in h]
+    assert not miss, f"index.html 缺 v2.2.9 锚点: {miss}"
+    # 旧 7 卡布局的「累计 tokens」KPI 卡已收进状态条（不再是独立 KPI 卡）
+    assert '<div class="k">累计 tokens</div>' not in h, "概览仍保留旧「累计 tokens」KPI 卡"
+    # 聚合明细四列可排序（请求 / 合计 / 费用 / 平均耗时）：表头 th 走 sortTh(k, …) → onclick=uSortBy('${k}')
+    assert 'onclick="uSortBy(\'${k}\')"' in h, "聚合明细可排序表头未绑定 uSortBy"
+    for k in ('sortTh("requests", "请求")', 'sortTh("total_tokens", "合计"',
+              'sortTh("cost", "费用"', 'sortTh("avg_latency_ms", "平均耗时")'):
+        assert k in h, f"聚合明细缺可排序列头: {k}"
+
+
+def test_r233_summary_cost_and_aborted(client, hdr):
+    """R233：/api/stats/summary 行带 cost（费用列）与 aborted（中断列）；errors 不再把 aborted 算失败；
+    dkey 分支同样带 cost。"""
+    store = client.app.state.store
+    uid = 889001
+    store.record(platform="r233p", model="m1", status="ok", user_id=uid,
+                 prompt_tokens=60, completion_tokens=40, total_tokens=100, latency_ms=120, cost=1.25)
+    store.record(platform="r233p", model="m1", status="error", user_id=uid, http_status=502, latency_ms=30)
+    store.record(platform="r233p", model="m1", status="aborted", user_id=uid, http_status=200, latency_ms=400)
+    store.record(platform="r233q", model="m2", status="ok", user_id=uid,
+                 prompt_tokens=1, completion_tokens=1, latency_ms=10, cost=0.5)
+    j = client.get("/api/stats/summary?days=30&group_by=platform&tenant=889001", headers=hdr).json()
+    rows = {r["k"]: r for r in j["data"]}
+    a = rows["r233p"]
+    assert (a["requests"], a["errors"], a["aborted"]) == (3, 1, 1), a
+    assert abs(a["cost"] - 1.25) < 1e-9, a
+    assert abs(rows["r233q"]["cost"] - 0.5) < 1e-9, rows["r233q"]
+    dk = client.get("/api/stats/summary?days=30&group_by=dkey&tenant=889001", headers=hdr).json()
+    assert dk["data"] and all("cost" in r and "aborted" in r for r in dk["data"]), dk["data"]
+    assert abs(sum(r["cost"] for r in dk["data"]) - 1.75) < 1e-9, dk["data"]
+
+
+def test_r234_period_aborted_and_success_rate(client, hdr):
+    """R234：period 成功率 = ok/(ok+error)；aborted 单列且不计入 errors；全 aborted 时兜底 1.0（不除零）。"""
+    store = client.app.state.store
+    uid = 889002
+    for st in ("ok", "ok", "ok", "error", "aborted", "aborted"):
+        store.record(platform="r234p", model="m", status=st, user_id=uid,
+                     http_status=(429 if st == "error" else 200), latency_ms=50)
+    j = client.get("/api/stats/period?days=30&tenant=889002", headers=hdr).json()
+    assert (j["requests"], j["aborted"], j["errors"]) == (6, 2, 1), j
+    assert abs(j["success_rate"] - 0.75) < 1e-4, j        # 3 / (3 + 1)，中断不参与
+    uid2 = 889012
+    store.record(platform="r234p", model="m", status="ok", user_id=uid2)
+    store.record(platform="r234p", model="m", status="aborted", user_id=uid2)
+    j2 = client.get("/api/stats/period?days=30&tenant=889012", headers=hdr).json()
+    assert (j2["aborted"], j2["errors"], j2["success_rate"]) == (1, 0, 1.0), j2
+    uid3 = 889013
+    store.record(platform="r234p", model="m", status="aborted", user_id=uid3)
+    j3 = client.get("/api/stats/period?days=30&tenant=889013", headers=hdr).json()
+    assert j3["success_rate"] == 1.0 and j3["aborted"] == 1, j3
+
+
+def test_r235_period_compare_prev(client, hdr):
+    """R235：/api/stats/period?compare=1 附 prev（今日 → 昨日同时段；滚动区间 → 前一等长窗口；
+    日历区间 → 前一同长日历区间）；不带 compare 时无 prev 键。"""
+    from datetime import datetime, timedelta
+    store = client.app.state.store
+    uid = 889003
+    t0 = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    # ts 体例同生产：带本地时区偏移（_ts_boundary / record 默认 astimezone）
+    iso = lambda d: d.astimezone().isoformat(timespec="seconds")
+    for off in (0, 1):
+        store.record(platform="r235p", model="m", status="ok", user_id=uid,
+                     ts=iso(t0 + timedelta(seconds=off)), total_tokens=10, cost=0.1)
+    for off in (1, 2, 3):
+        store.record(platform="r235p", model="m", status="ok", user_id=uid,
+                     ts=iso(t0 - timedelta(days=1) + timedelta(seconds=off)),
+                     total_tokens=5, cost=0.2)
+    j = client.get("/api/stats/period?days=1&today=1&compare=1&tenant=889003", headers=hdr).json()
+    assert j["requests"] == 2, j
+    pv = j["prev"]
+    assert pv["requests"] == 3, pv
+    assert pv["tokens"] == 15 and abs(pv["cost"] - 0.6) < 1e-9, pv
+    j0 = client.get("/api/stats/period?days=1&today=1&tenant=889003", headers=hdr).json()
+    assert "prev" not in j0, j0
+    jr = client.get("/api/stats/period?days=2&compare=1&tenant=889003", headers=hdr).json()
+    assert jr["requests"] == 5 and jr["prev"]["requests"] == 0, jr
+    d0 = t0.strftime("%Y-%m-%d")
+    jc = client.get(f"/api/stats/period?from={d0}&to={d0}&compare=1&tenant=889003", headers=hdr).json()
+    assert jc["requests"] == 2 and jc["prev"]["requests"] == 3, jc
+
+
+def test_r236_overview_health(client, hdr, upstream_port):
+    """R236：/api/overview 带 health（上游 key 冷却分级 / 下游 key 余额告警）；下游低余额/耗尽 +
+    上游 401 冷却能被计入并可点击跳转。"""
+    store = client.app.state.store
+    h = client.get("/api/overview", headers=hdr).json()["health"]
+    for k in ("up_keys", "up_cooling", "up_invalid", "up_limited",
+              "down_keys", "down_low", "down_exhausted"):
+        assert k in h and isinstance(h[k], int) and h[k] >= 0, (k, h)
+    r1 = client.post("/api/keys", headers=hdr, json={"label": "r236-low", "balance": 0.5})
+    assert r1.status_code == 200, r1.text
+    r2 = client.post("/api/keys", headers=hdr, json={"label": "r236-drain", "balance": 1.0})
+    assert r2.status_code == 200, r2.text
+    kid1, kid2 = r1.json()["id"], r2.json()["id"]
+    store.charge_key(kid2, 2.0)        # 余额 1.0 扣 2.0 → -1.0（与 _balance_gate 同口径 = 已耗尽）
+    try:
+        h2 = client.get("/api/overview", headers=hdr).json()["health"]
+        assert h2["down_low"] - h["down_low"] == 1, (h, h2)
+        assert h2["down_exhausted"] - h["down_exhausted"] == 1, (h, h2)
+    finally:
+        client.delete(f"/api/keys/{kid1}", headers=hdr)
+        client.delete(f"/api/keys/{kid2}", headers=hdr)
+    rp = client.post("/api/providers", headers=hdr, json={
+        "platform": "r236p", "name": "R236 p", "type": "openai",
+        "base_url": f"http://127.0.0.1:{upstream_port}/v1", "api_keys": ["pk"], "models": ["m"]})
+    assert rp.status_code == 200, rp.text
+    uid = store.first_admin()["id"]
+    reg = client.app.state.registry.get(uid)
+    up = next(u for u in reg.upstreams if u.platform == "r236p")
+    try:
+        reg.report(up, 0, ok=False, http_status=401)
+        h3 = client.get("/api/overview", headers=hdr).json()["health"]
+        assert h3["up_cooling"] - h["up_cooling"] == 1, (h, h3)
+        assert h3["up_invalid"] - h["up_invalid"] == 1, (h, h3)
+    finally:
+        reg._cooldown.pop(("r236p", 0), None)
+        client.delete("/api/providers/r236p", headers=hdr)
