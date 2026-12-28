@@ -2,6 +2,8 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/)，版本号用 SemVer。
 
+## [2.2.9] - 2026-12-28
+
 ## [2.2.8] - 2026-12-25
 
 ### 新增：聚合模型条目加权轮询（配置时给条目设权重）（R229）
