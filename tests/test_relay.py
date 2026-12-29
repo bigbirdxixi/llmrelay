@@ -8926,3 +8926,33 @@ def test_r248_vision_input_dropped_layout_regrid(client):
     assert "R248" in chat and '.vision_input' not in chat, "chat.html R248 修订未落地"
     # 服务器不落盘：无图片上传端点/写盘路径（relay 路由面无 /upload，demo 图片仅请求体 DataURI）
     assert "/upload" not in main and "upload" not in reg, "R248 后不应出现图片落盘路径"
+
+
+# ---------------------------------------------------------------- v2.2.10 R250 image demo 页 curl 命令展示 + 切模型新起会话
+def test_r250_image_page_curl_and_new_session(client):
+    """v2.2.10 R250：image demo 页两处用户定案——
+    (1) 显示可复制的 curl 调用命令（buildBody 与 generate 同源：页面实发 = 命令所见；
+        端点随参考图三态 /images ↔ /images/edits；最少字段规格不变；key 用页内当前 key；
+        本地参考图 DataURI 截断显示 + 提示换 URL）；
+    (2) 切模型 = 新起会话（newSession 清提示词/参考图/参数/结果，不带旧模型内容进新模型）。
+    锚点全部落在 app/static/image.html 页面源码。"""
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    page = (root / "app" / "static" / "image.html").read_text(encoding="utf-8")
+    for anchor in (
+            "v2.2.10 R250",                     # 页面来源标注
+            'id="curlBox"', "id=\"curlPre\"", "id=\"btnCopyCurl\"",   # curl 命令块
+            "buildBody",                        # 请求体组装（generate 与 curl 展示同源）
+            "renderCurl",                       # 命令实时重渲
+            "newSession",                       # 切模型新起会话
+            "切模型 = 新起会话",                 # 定案注释
+            "curl -X POST",                    # 命令形态
+            "已截断",                           # DataURI 截断提示
+    ):
+        assert anchor in page, f"image.html 缺 R250 锚点: {anchor}"
+    # generate 不再自带内联组装（已抽 buildBody）；旧组装标志串只剩 buildBody 内一处
+    assert page.count('let path = "/images"') == 1, "generate 内联组装未抽干净"
+    # R246 既有锚点未被 R250 破坏（参考图区三态/参数面板/不落盘）
+    for anchor in ('id="refWrap"', 'id="refFile"', "该模型仅支持文生图",
+                   "images/edits", "readAsDataURL", "REF_MAX_BYTES"):
+        assert anchor in page, f"image.html R250 改坏了既有锚点: {anchor}"

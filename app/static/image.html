@@ -12,6 +12,10 @@
   / edits 走 /v1/images/edits JSON images:[{image_url}]）+ 尺寸（tiers/exact 值表）/ 比例 /
   质量 / 出图张数（n_max）/ 附加参数（watermark/seed/negative_prompt）显隐与可选值；
   参考图仅浏览器内存 DataURI / URL 字符串，随请求体透传上游，**不落服务器盘**（客户端 10MB 预校验）。
+  v2.2.10 R250（用户定案两点）：① 表单下方折叠区显示**可复制的 curl 调用命令**（buildBody 与 generate 同源，
+  端点随参考图三态自动切换 /images ↔ /images/edits，最少字段规格不变，key 用页内当前 key，本地参考图
+  DataURI 截断显示并提示换图片 URL）；② **切模型 = 新起会话**（newSession 清空提示词/参考图/附加参数/
+  结果，旧模型内容不带入新模型）。
 -->
 <html lang="zh-CN">
 <head>
@@ -68,6 +72,16 @@
   #modelSel{max-width:340px;min-width:140px;background:var(--panel2);color:var(--fg);border:1px solid var(--border);
             border-radius:8px;padding:5px 8px;font-size:12.5px;outline:none}
   #modelSel:focus{border-color:var(--accent)}
+  /* v2.2.10 R250：curl 调用命令块（当前表单态实时同步；供命令行 / 代码调用） */
+  .curlbox{margin-top:12px;border:1px solid var(--border);border-radius:8px;background:var(--panel2);padding:8px 10px}
+  .curlbox summary{cursor:pointer;font-size:12px;font-weight:600;color:var(--fg);user-select:none}
+  .curlbar{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:6px;font-size:11px;color:var(--muted)}
+  #btnCopyCurl{background:transparent;border:1px solid var(--border);border-radius:6px;color:var(--fg);
+    font-size:11px;padding:3px 10px;cursor:pointer;flex:none}
+  #btnCopyCurl:hover{border-color:var(--accent);color:var(--accent)}
+  .curlbox pre{margin:8px 0 0;padding:8px 10px;background:var(--bg);border:1px solid var(--border);border-radius:6px;
+    font:11.5px/1.65 var(--mono);color:var(--fg);white-space:pre-wrap;word-break:break-all;max-height:200px;overflow:auto}
+  .curlnote{font-size:11px;color:var(--warn);margin-top:6px;line-height:1.5}
   .tb-r{display:flex;gap:6px;flex:none}
   .tbtn{background:transparent;border:1px solid var(--border);color:var(--muted);border-radius:8px;
         padding:5px 11px;font-size:12.5px;cursor:pointer}
@@ -238,6 +252,14 @@
             <input id="negIn" type="text" placeholder="要避免的元素"></div>
           <button id="btnGen" disabled>生成图片</button>
         </div>
+        <!-- v2.2.10 R250：curl 调用命令（当前表单态实时同步：端点随参考图三态、字段随 caps 最少规格） -->
+        <details class="curlbox" id="curlBox">
+          <summary>curl 调用命令（随上方表单实时同步 · 供命令行 / Python / 其他代码调用）</summary>
+          <div class="curlbar"><span>端点随参考图传法自动切换（/images ↔ /images/edits）· 留空参数不进 -d</span>
+            <button id="btnCopyCurl" type="button">复制</button></div>
+          <pre id="curlPre"></pre>
+          <div class="curlnote" id="curlNote" hidden></div>
+        </details>
       </div>
       <div id="resultsWrap" hidden>
         <div class="reshead" id="resHead"></div>
@@ -424,6 +446,7 @@
     $("seedField").hidden = !pm.includes("seed");
     $("wmField").hidden = !pm.includes("watermark");
     $("negField").hidden = !pm.includes("negative_prompt");
+    renderCurl();   // v2.2.10 R250：面板重渲后同步 curl 命令（端点/字段随 caps 变）
   }
 
   // ---- v2.2.10 R246：参考图管理（文件 → FileReader DataURI / 贴 URL；仅内存） ----
@@ -433,6 +456,7 @@
     $("refThumbs").innerHTML = refs.map((u, i) =>
       '<div class="rthumb"><img src="' + escH(u) + '" alt="参考图 ' + (i + 1) + '">' +
       '<button data-i="' + i + '" title="移除">×</button></div>').join("");
+    renderCurl();   // v2.2.10 R250：参考图变化 → 同步 curl 命令（端点/参考图字段）
   }
   function addRefUrl(){
     const u = $("refUrl").value.trim();
@@ -455,6 +479,77 @@
 
   // ---- 出图 ----
   let busy = false, ctrl = null;
+  // v2.2.10 R250：请求体组装——generate() 与 curl 命令展示同源（页面实发 = 命令所见，不多不少）
+  // display=true 时仅把超长 DataURI 截断展示（实发 body 不截断；参考图区 URL 参考不截）
+  function buildBody(display){
+    const caps = CAPS.caps || {};
+    const ii = caps.input_images || {};
+    const style = ii.style || "none";
+    const body = { model: $("modelSel").value, prompt: $("prompt").value.trim() };
+    let path = "/images";
+    const shown = display ? refs.map(u => u.startsWith("data:")
+        ? u.slice(0, 32) + "…(截断 " + u.length + " 字符)" : u) : refs;
+    if(shown.length && style === "edits"){
+      path = "/images/edits";
+      body.images = shown.map(u => ({ image_url: u }));   // 商汤契约：JSON 对象数组（非 OpenAI multipart）
+    } else if(shown.length && style === "inline"){
+      body[ii.field || "image"] = shown.length === 1 ? shown[0] : shown;   // Agnes：单张字符串、多张数组（合成）
+    }
+    const size = $("sizeSel").value;
+    if(size) body.size = size;
+    const ratio = $("ratioSel").value;
+    if(ratio) body[(caps.size || {}).ratio_field || "aspect_ratio"] = ratio;
+    const qual = $("qualitySel").value;
+    if(qual) body.quality = qual;
+    const nMax = $("nSel").max ? Number($("nSel").max) : 4;
+    const n = $("nField").hidden ? 1 : Math.min(nMax, Math.max(1, Number($("nSel").value) || 1));
+    if(n > 1) body.n = n;
+    if(!$("seedField").hidden && $("seedIn").value !== "") body.seed = Number($("seedIn").value);
+    if(!$("wmField").hidden && $("wmIn").checked) body.watermark = true;
+    if(!$("negField").hidden && $("negIn").value.trim()) body.negative_prompt = $("negIn").value.trim();
+    return { body, path };
+  }
+  // v2.2.10 R250：curl 命令展示（随表单实时同步；key 用当前页内 key——本页即调用方自己的环境）
+  function renderCurl(){
+    const pre = $("curlPre");
+    if(!pre) return;
+    if(!$("modelSel").value){
+      pre.textContent = "先选模型——选中后命令随表单实时生成（留空参数不进 -d）";
+      $("curlNote").hidden = true;
+      return;
+    }
+    const { body, path } = buildBody(true);
+    const k = keyNow();
+    const auth = k ? ("Bea" + "rer " + k) : ("Bea" + "rer <YOUR_API_KEY>");
+    const d = JSON.stringify(body).replace(/'/g, "'\\''");   // shell 单引号转义
+    pre.textContent =
+      "curl -X POST '" + apiBase() + path + "' \\\n" +
+      "  -H 'Authorization: " + auth + "' \\\n" +
+      "  -H 'Content-Type: application/json' \\\n" +
+      "  -d '" + d + "'";
+    // 本地参考图 DataURI 截断提示（命令行调用请换图片 URL）
+    const hasData = refs.some(u => u.startsWith("data:"));
+    const note = $("curlNote");
+    note.hidden = !hasData;
+    if(hasData){
+      const ii = CAPS.caps.input_images || {};
+      const fname = ii.style === "inline" ? (ii.field || "image") + " 字段" : "images[].image_url";
+      note.textContent = "本地参考图的 base64 过长、命令中已截断——命令行 / 代码调用请把 " + fname + " 换成图片 URL（http/https）。";
+    }
+  }
+  // v2.2.10 R250：切模型 = 新起会话（用户定案：不带旧模型的提示词/参考图/结果进新模型）
+  function newSession(){
+    $("prompt").value = "";
+    refs = [];
+    renderRefs();
+    $("refUrl").value = "";
+    $("seedIn").value = ""; $("wmIn").checked = false; $("negIn").value = "";
+    $("resultsWrap").hidden = true;
+    $("resHead").innerHTML = "";
+    $("results").innerHTML = "";
+    $("empty").classList.remove("hidden");
+    renderCurl();
+  }
   function renderImages(items, dt, promptText){
     $("empty").classList.add("hidden");
     $("resultsWrap").hidden = false;
@@ -511,31 +606,9 @@
     localStorage.setItem(LS.model, model);
     const prompt = $("prompt").value.trim();
     if(!prompt) return;
-    // v2.2.10 R246：请求体按 image_caps 描述符组装——端点（inline=内联本端点 / edits=有参考图走
-    // /v1/images/edits）+ 尺寸/比例/质量/张数/附加参数（留空项不发，最少字段防 400）
-    const caps = CAPS.caps || {};
-    const ii = caps.input_images || {};
-    const style = ii.style || "none";
-    const body = { model, prompt };
-    let path = "/images";
-    if(refs.length && style === "edits"){
-      path = "/images/edits";
-      body.images = refs.map(u => ({ image_url: u }));   // 商汤契约：JSON 对象数组（非 OpenAI multipart）
-    } else if(refs.length && style === "inline"){
-      body[ii.field || "image"] = refs.length === 1 ? refs[0] : refs;   // Agnes：单张字符串、多张数组（合成）
-    }
-    const size = $("sizeSel").value;
-    if(size) body.size = size;
-    const ratio = $("ratioSel").value;
-    if(ratio) body[(caps.size || {}).ratio_field || "aspect_ratio"] = ratio;
-    const qual = $("qualitySel").value;
-    if(qual) body.quality = qual;
-    const nMax = $("nSel").max ? Number($("nSel").max) : 4;
-    const n = $("nField").hidden ? 1 : Math.min(nMax, Math.max(1, Number($("nSel").value) || 1));
-    if(n > 1) body.n = n;
-    if(!$("seedField").hidden && $("seedIn").value !== "") body.seed = Number($("seedIn").value);
-    if(!$("wmField").hidden && $("wmIn").checked) body.watermark = true;
-    if(!$("negField").hidden && $("negIn").value.trim()) body.negative_prompt = $("negIn").value.trim();
+    // v2.2.10 R246 → R250：请求体按 image_caps 描述符组装（端点三态 + 最少字段防 400）——
+    // 与 curl 命令展示共用 buildBody（页面实发 = 命令所见）
+    const { body, path } = buildBody(false);
 
     busy = true;
     const btn = $("btnGen");
@@ -596,8 +669,26 @@
     if(!v) return;
     localStorage.setItem(LS.model, v);
     $("modelGateSel").value = v;          // 回填 gate 卡片下拉
-    applyCaps(v);                          // v2.2.10 R246：切模型 → 重渲参考图区与参数面板
+    newSession();                         // v2.2.10 R250：切模型 = 新起会话（清上个模型的提示词/参考图/结果）
+    applyCaps(v);                        // v2.2.10 R246：切模型 → 重渲参考图区与参数面板
     updateGen();
+  });
+  // v2.2.10 R250：curl 命令实时同步——提示词 / 各参数 / 参考图（renderRefs 尾）/ 模型（applyCaps 尾）/ key（btnApply）
+  $("prompt").addEventListener("input", renderCurl);
+  ["sizeSel", "ratioSel", "qualitySel", "nSel", "seedIn", "negIn"].forEach(id => $(id).addEventListener("change", renderCurl));
+  $("wmIn").addEventListener("change", renderCurl);
+  $("btnCopyCurl").addEventListener("click", async () => {
+    const text = $("curlPre").textContent;
+    let ok = false;
+    try{ await navigator.clipboard.writeText(text); ok = true; }catch(e){
+      const ta = document.createElement("textarea");
+      ta.value = text; document.body.appendChild(ta); ta.select();
+      try{ ok = document.execCommand("copy"); }catch(e2){}
+      ta.remove();
+    }
+    const b = $("btnCopyCurl");
+    b.textContent = ok ? "已复制 ✓" : "复制失败";
+    setTimeout(() => { b.textContent = "复制"; }, 1500);
   });
   // v2.2.10 R246：参考图事件（文件多选 → 内存 DataURI；URL 添加；缩略图移除）
   $("refFile").addEventListener("change", e => {
@@ -622,6 +713,7 @@
     syncKeyInputs(keyNow());
     if(keyNow()) localStorage.setItem(LS.key, keyNow());
     echoBase();
+    renderCurl();   // v2.2.10 R250：key 变化 → curl 命令 Authorization 同步
     $("applyHint").classList.remove("hidden");
     setTimeout(() => $("applyHint").classList.add("hidden"), 1600);
     await keyPipeline();
@@ -641,6 +733,7 @@
     $("gate").classList.add("hidden");
     $("studio").hidden = false;
     updateGen();
+    applyCaps($("modelSel").value);   // v2.2.10 R250：进画布即按当前模型重渲面板 + 生成 curl 命令
     $("prompt").focus();
   }
 

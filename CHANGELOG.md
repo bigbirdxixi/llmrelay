@@ -30,6 +30,11 @@
 
 **R249 图像能力输入区重排（栅格两列：行标签 + 控件区，控件在自身区域内换行不跨列串排）**：用户定案——「图像模型的图像设置参数排版有问题，重新安排排列，视觉验证过后再上 8800 验收」。改动全在 `index.html` 平台编辑弹窗：`mcaps` 区从平铺 flex 换行（控件与标签混排、换行跨串）改为**每行 grid 两列（行标签 64px + `mcctl` 控件区）**，控件在控件区内 flex 换行；三行标签「功能与参考图 / 尺寸与质量 / 出图与输出」纵向对齐；「参考图传法」=内联本端点 时才显「字段名」输入框（`mc_fieldwrap` + `mcStyleToggle`，其它选法隐藏且不收集其值）；内嵌小标签（参考图传法/至多…张）与单位 span 走 `.mclab/.mcunit`。回归 `test_r248`（栅格/控件区/条件显隐锚点）
 
+**R250 image demo 页：curl 调用命令展示 + 切模型新起会话（用户定案两点）**：改动全在 `app/static/image.html`（零依赖规格不变）：
+- **curl 命令块**（表单下方 `<details>` 折叠区 + 复制键）：`buildBody` 抽出请求体组装（端点三态 / 最少字段防 400 规格）**与 `generate()` 同源**——页面实发 = 命令所见；命令随提示词/尺寸/比例/质量/张数/seed/水印/负面/参考图/key 变化**实时重渲**；Authorization 用页内当前 key（未填显 `<YOUR_API_KEY>` 占位）；本地参考图 DataURI 超长 → 命令中截断显示 + 黄字提示「命令行调用请换图片 URL」；shell 单引号转义。
+- **切模型 = 新起会话**（`newSession`）：切模型即清空提示词/参考图/URL 框/seed/水印/负面 + 隐藏结果区回空态——旧模型的内容不再带入新模型（同 chat demo「切模型即新会话」体例）；进画布（`enterStudio`）即 `applyCaps` 重渲面板 + 生成 curl。
+回归 `test_r250_image_page_curl_and_new_session`（curl 块/buildBody/renderCurl/newSession 锚点 + generate 内联组装已抽净断言 + R246 既有锚点不破坏）
+
 ## [2.2.9] - 2026-12-29
 
 ### 概览页 / 用量统计页数据展示优化（R230–R241）
