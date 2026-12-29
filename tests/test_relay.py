@@ -8747,3 +8747,72 @@ def test_r244_images_edits_endpoint(client, hdr, upstream_port):
     finally:
         client.delete("/api/providers/r244ed", headers=hdr)
         client.delete("/api/providers/r244ed2", headers=hdr)
+
+
+# ---------------------------------------------------------------- v2.2.10 R245 图像能力描述符 /v1/models 合成透出 + 控制台输入框
+def test_r245_image_caps_vision_input_model_index(client, hdr, upstream_port):
+    """v2.2.10 R245：模型级能力描述符（extra.model_image_caps 图像能力 / extra.model_vision_input
+    视觉输入）经 registry.model_index 合成进 /v1/models 条目（image_caps / vision_input 字段，
+    R214 context_length 同体例；未配置模型不带键）；单查 /v1/models/{id} 同透出；
+    管理端 API extra 原样往返（控制台输入框组写的落库形态）；PRESET 三平台 note 含图像能力推荐值；
+    控制台页结构锚点（输入区/开关/保存组写函数存在）。"""
+    import app.admin as admin
+    r1 = client.post("/api/providers", headers=hdr, json={
+        "platform": "r245cp", "name": "R245 caps(fake)", "type": "openai",
+        "base_url": f"http://127.0.0.1:{upstream_port}/v1", "api_keys": ["pk"],
+        "models": ["img-model", "vlm-model", "plain-chat"],
+        "extra": {
+            "model_kind": {"img-model": "image"},
+            "model_image_caps": {"img-model": {
+                "fns": ["t2i", "edit"],
+                "input_images": {"style": "edits", "max": 3},
+                "size": {"style": "tiers", "values": "1K,2K,4K",
+                         "ratios": "1:1,16:9"},
+                "quality": "standard,hd", "n_max": 1,
+                "params": ["watermark", "seed"], "output": "url"}},
+            "model_vision_input": {"vlm-model": True},
+        }})
+    assert r1.status_code == 200, r1.text
+    bh = {"authorization": f"Bearer {conftest._TEST_API_KEY}"}
+    try:
+        ml = client.get("/v1/models", headers=bh)
+        assert ml.status_code == 200, ml.text
+        byid = {d["id"]: d for d in ml.json()["data"]}
+        caps = byid["r245cp/img-model"].get("image_caps")
+        assert caps == {"fns": ["t2i", "edit"],
+                        "input_images": {"style": "edits", "max": 3},
+                        "size": {"style": "tiers", "values": "1K,2K,4K",
+                                 "ratios": "1:1,16:9"},
+                        "quality": "standard,hd", "n_max": 1,
+                        "params": ["watermark", "seed"], "output": "url"}, caps
+        assert byid["r245cp/vlm-model"].get("vision_input") is True
+        # 未配置模型不带键（缺省 = 今天行为）
+        assert "image_caps" not in byid["r245cp/plain-chat"], byid["r245cp/plain-chat"]
+        assert "vision_input" not in byid["r245cp/plain-chat"]
+        # 单查同透出
+        m1 = client.get("/v1/models/r245cp/img-model", headers=bh)
+        assert m1.status_code == 200 and m1.json().get("image_caps") == caps, m1.text[:200]
+        m2 = client.get("/v1/models/r245cp/vlm-model", headers=bh)
+        assert m2.status_code == 200 and m2.json().get("vision_input") is True
+        # 管理端列表 extra 原样往返（控制台输入框组写形态 = 落库形态；无单查路由，走列表）
+        pl = client.get("/api/providers", headers=hdr)
+        assert pl.status_code == 200, pl.text
+        prow = next(x for x in pl.json()["data"] if x["platform"] == "r245cp")
+        assert (prow.get("extra") or {}).get("model_image_caps") == {"img-model": caps}, \
+            (prow.get("extra") or {}).get("model_image_caps")
+        assert (prow.get("extra") or {}).get("model_vision_input") == {"vlm-model": True}
+    finally:
+        client.delete("/api/providers/r245cp", headers=hdr)
+
+    # PRESET 三平台 note 含「图像能力」推荐值（llmrelay-upstream-presets 三处同步之 PRESETS 侧）
+    pres = {p["platform"]: p for p in admin.PRESETS}
+    assert "图像能力" in pres["zhipu"]["note"] and "cogview-3-flash" in pres["zhipu"]["note"]
+    assert "图像能力" in pres["agnes"]["note"] and "内联本端点" in pres["agnes"]["note"]
+    assert "图像能力" in pres["sensenova"]["note"] and "edits 端点" in pres["sensenova"]["note"]
+
+    # 控制台页结构锚点：输入区控件 + 组写函数 + 透出说明
+    from pathlib import Path
+    page = (Path(__file__).resolve().parent.parent / "app" / "static" / "index.html").read_text("utf-8")
+    for tok in ("mc_style", "mc_fne", "mc_vision", "capsChanged", "model_image_caps",
+                "model_vision_input", "图像能力", "支持图片输入"):
+        assert tok in page, f"index.html 缺 R245 锚点: {tok}"

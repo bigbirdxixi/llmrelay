@@ -914,6 +914,10 @@ async def list_models(request: Request):
             obj["max_output_tokens"] = it["max_output_tokens"]   # v2.2.7 R224：输出上限（自定义 > 上游声明）
         if "model_kind" in it:
             obj["model_kind"] = it["model_kind"]   # v2.2.5 R220：客户端据此识别 live/生成类（live 走 /v1/live）
+        if "image_caps" in it:
+            obj["image_caps"] = it["image_caps"]   # v2.2.10 R245：图像能力描述符（demo 页据此渲染参考图区/参数面板）
+        if "vision_input" in it:
+            obj["vision_input"] = it["vision_input"]   # v2.2.10 R245：支持图片输入（chat demo 显附图按钮）
         if "meta_sources" in it:
             obj["meta_sources"] = it["meta_sources"]   # v2.2.7 R226：meta 来源拆解（上游原生/自定义/最终输出）
         data.append(obj)
@@ -953,6 +957,10 @@ async def get_model(model_id: str, request: Request):
                 obj["max_output_tokens"] = it["max_output_tokens"]   # v2.2.7 R224
             if "model_kind" in it:
                 obj["model_kind"] = it["model_kind"]   # v2.2.5 R220
+            if "image_caps" in it:
+                obj["image_caps"] = it["image_caps"]   # v2.2.10 R245 图像能力描述符
+            if "vision_input" in it:
+                obj["vision_input"] = it["vision_input"]   # v2.2.10 R245 支持图片输入（图→文）
             if "meta_sources" in it:
                 obj["meta_sources"] = it["meta_sources"]   # v2.2.7 R226
             return JSONResponse(content=obj)

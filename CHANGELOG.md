@@ -8,6 +8,13 @@
 
 **R244 `/v1/images/edits` 图生图/参考图透传端点**（registry url_for 新增 kind + main.py 路由 + 假上游 handler + 回归六件）：动机 = 商汤 SenseNova 的图生图/参考图走独立端点 `token.sensenova.cn/v1/images/edits`（JSON 契约 `images:[{"image_url":…}]`，**非** OpenAI multipart——2026-12-29 直连上游实测确认，DataURI 参考图可用，200 ≈20s 回 `data[].url`），而既有 `/v1/images` 只覆盖 generations。改动：`registry.url_for` 默认路径表加 `images_edits: /images/edits`（`extra.images_edits_path` 可覆盖，http(s) 全 URL 同体例）；`main.py` 路由 `POST /v1/images/edits` → `_generate_endpoint(request, "images_edits")`（`_REQ_KIND_MAP` 映射 image kind：标 image 放行 / 标别的 400 指路 / 未标放行；JSON body 走多 key 轮换与 `/v1/images` 同源；本地 4xx 五件记 error 行；非 JSON 200 原样兜底；output_info 捕获产物）；`tests/fake_upstream.py` 加 `/v1/images/edits`（含 m-editbad 4xx 场景、m-editplain 非 JSON 200 场景）与 `/custom_image_edits`（覆盖路径目标端点）；回归 `test_r244_images_edits_endpoint`（正常透传 images 字段原样 + output_info / 上游 4xx + error 行 / 未知模型 404 / 绑定门禁 403 / anthropic 上游 400 指路 / 非 JSON 200 兜底 / video kind guard 400 / extra.images_edits_path 覆盖，8 件事）。文档同步：README（端点表 + extra 覆盖路径清单 + 架构 c1 标签）、ARCHITECTURE（透传清单）、DEEP_DIVE（生成类端点段）
 
+**R245 图像能力描述符：新平台快捷接入机制（extra.model_image_caps / model_vision_input + 控制台结构化输入框 + /v1/models 透出）**：动机 = 后续接图像平台会越来越多，「平台编辑」不该为每家手写裸 JSON——按用户定案「配置 JSON 一律给页面输入框（同「上下文窗口大小」体例）」。落点：
+- **描述符**（模型级 extra，R214 model_context_length 同体例，≤5s 热载）：`extra.model_image_caps{模型: {fns:[t2i,edit?], input_images:{style:none|inline|edits, field?, max}, size:{style:tiers|exact, values, ratios}, quality, n_max, params:[watermark,seed,negative_prompt], output:url|b64}}`（生成侧）+ `extra.model_vision_input{模型: true}`（理解侧，chat 型 VLM）；未配置 = 今天行为（文生图表单兜底）。
+- **控制台输入框**（`app/static/index.html` 平台编辑弹窗）：模型行「类型」选「图像模型」时整块显出「图像能力」输入区（功能勾选 / 参考图传法三选一 / 内联字段名 / 参考图张数 / 尺寸体系+选项 / 比例 / 质量 / 出图张数 / 附加参数开关 / 输出形态），聊天行显「支持图片输入」勾选；列即权威——`capsChanged` 委托收进 `S.editCaps/S.editVision`，保存自动组进 extra（未触碰的行不写、删模型不留陈旧条目、空映射不提交）；高级 JSON 标签与「模型级设置」说明同步。
+- **/v1/models 合成透出**：`registry.model_index` + `main` 列表投影 + 单查各挂 `image_caps` / `vision_input` 键（R214 context_length 体例；未配置不带键）。
+- **PRESET note 三处补推荐值**（llmrelay-upstream-presets 体例）：智谱 cogview-3-flash（仅文生图、精确尺寸 7 值、出图至多 1）、Agnes agnes-image-2.5-flash（内联本端点 image 字段、多图合成、档位 1K–4K + 8 比例）、商汤 sensenova-u1.6-lite（edits 端点 + 档位 1K/2K/4K + 10 比例 + 参考图 256–4096px/≤2:1/≤10MB）。
+- README「extra 高级项」补 model_image_caps / model_vision_input schema；回归 `test_r245_image_caps_vision_input_model_index`（列表+单查透出 / 未配置不带键 / 管理端列表 extra 往返 / PRESET note 锚点 / index.html 结构锚点）
+
 ## [2.2.9] - 2026-12-29
 
 ### 概览页 / 用量统计页数据展示优化（R230–R241）
