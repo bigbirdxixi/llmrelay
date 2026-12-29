@@ -275,6 +275,33 @@ async def images_gen(request: Request):
             "data": [{"url": f"https://fake.example/gen-{m}-{i}.png"} for i in range(n)]}
 
 
+@app.post("/v1/images/edits")
+async def images_edits(request: Request):
+    """v2.2.10 R244：图像编辑/图生图端点（JSON，参考图字段原样记录供断言）。"""
+    body = await request.json()
+    _record("/v1/images/edits", body)
+    m = str(body.get("model") or "")
+    if m.startswith("m-editbad"):
+        return JSONResponse(status_code=400, content={
+            "error": {"message": "fake image edits rejected: model not enabled",
+                      "type": "invalid_request_error"}})
+    if m.startswith("m-editplain"):
+        # 非 JSON 200 兜底场景（坑 16）：上游 200 但 content-type 非 json（用已 import 的 Response）
+        return Response("fake plain image bytes", media_type="text/plain")
+    return {"created": int(time.time()),
+            "data": [{"url": f"https://fake.example/edit-{m}-0.png"}]}
+
+
+@app.post("/custom_image_edits")
+async def custom_image_edits(request: Request):
+    """完整 URL/自定义路径覆盖（extra.images_edits_path）的目标端点（v2.2.10 R244）。"""
+    body = await request.json()
+    _record("/custom_image_edits", body)
+    m = str(body.get("model") or "")
+    return {"created": int(time.time()),
+            "data": [{"url": f"https://fake.example/custom-edit-{m}-0.png"}]}
+
+
 @app.post("/v1/videos")
 async def videos_gen(request: Request):
     body = await request.json()

@@ -76,7 +76,7 @@ flowchart TB
 
   c1 -- OpenAI 协议 /v1/chat/completions --> auth
   c2 -- Anthropic 协议 /v1/messages --> auth
-  c1 -- "生成类透传 /v1/images · /v1/videos · /v1/audio · /v1/embeddings（绕过翻译/思考管线）" --> auth
+  c1 -- "生成类透传 /v1/images · /v1/images/edits · /v1/videos · /v1/audio · /v1/embeddings（绕过翻译/思考管线）" --> auth
   keys -- 转发（流式 / 非流式） --> Up
   Up -- 真实 usage + 费用计费 --> store
   store --> web
@@ -152,6 +152,7 @@ ANTHROPIC_AUTH_TOKEN=«redacted:sk-…»
 | POST | `/v1/completions` | 旧版补全（透传） |
 | POST | `/v1/embeddings` | OpenAI 兼容上游透传；v2.0.2 起类型不匹配的模型 400 带指引、上游路径可用 `extra.embeddings_path` 覆盖（如 NVIDIA NIM 单数 `/embedding`），本地校验 4xx / 上游错误也记日志 |
 | POST | `/v1/images` | 图像生成透传（OpenAI 兼容上游）；别名 `/v1/images/generations` |
+| POST | `/v1/images/edits` | 图像编辑/图生图（参考图）透传（JSON，参考图字段按上游契约，如商汤 `images:[{"image_url":…}]`）；`extra.images_edits_path` 可覆盖（v2.2.10 R244） |
 | POST | `/v1/videos` | 视频生成透传（任务型）；`GET /v1/videos?model=…` 查任务状态（v2.1.3 起成功落 ok 行（output_info 记任务状态/产物链接）、上游错误落 error 行——与生成端点对称；本地校验 4xx 照记；查询 URL 可给 `extra.videos_status_path` 完整地址） |
 | POST | `/v1/audio` | 音频 TTS（JSON 体）/ 转写（multipart 表单）按请求形态自动分流；别名 `/v1/audio/speech` / `/v1/audio/transcriptions` |
 | POST | `/v1/messages` | Anthropic 协议对话，流式 / 非流式 |
@@ -220,7 +221,7 @@ ANTHROPIC_AUTH_TOKEN=«redacted:sk-…»
   > 方便临时试新模型；但也意味着打错字会变成上游 404，而不是网关的 404。
 
 - `extra` 高级项：`chat_path` / `messages_path` / `models_path` / `count_tokens_path` 覆盖默认路径、
-  `images_path` / `videos_path` / `audio_speech_path` / `audio_trans_path` / `embeddings_path` 覆盖五个生成类端点路径、
+  `images_path` / `images_edits_path` / `videos_path` / `audio_speech_path` / `audio_trans_path` / `embeddings_path` 覆盖生成类端点路径、
   `videos_status_path` 指定视频任务状态查询的完整 URL（上游签名不一致时覆盖）、
   `model_kind` 模型类型表 `{模型名: image|video|audio_tts|audio_trans|embedding}`（「拉模型」签名可识别时自动回填，也可手写补）、
   `headers` 额外请求头、`anthropic_version` / `anthropic_beta` Anthropic 版本头、

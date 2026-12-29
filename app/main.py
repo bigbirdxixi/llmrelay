@@ -470,7 +470,7 @@ async def embeddings(request: Request):
 
 # ---------------------------------------------------------------- 生成类端点透传（v2.0.0）/ embeddings（v2.0.2）
 # 图像/视频/语音/embedding：客户端 OpenAI 风格路径 → 上游对应端点（平台 extra 可覆盖路径）。
-# - images/videos/audio_speech：JSON body（model 改写为上游名，走多 key 轮换）
+# - images/videos/audio_speech/images_edits：JSON body（model 改写为上游名，走多 key 轮换）
 # - audio_transcriptions：multipart 原样透传（model 从 form 提取做路由，别名字节级替换）
 # - embeddings（v2.0.2）：JSON 透传（/embeddings → 上游 /embeddings，extra.embeddings_path 可覆盖）；
 #   同走多 key 轮换，本地校验 4xx / 上游错误记请求日志
@@ -488,8 +488,9 @@ _GEN_KIND_ENDPOINT = {"image": "/v1/images", "video": "/v1/videos",
                       "audio_tts": "/v1/audio（JSON 请求体）", "audio_trans": "/v1/audio（multipart 带 file）",
                       "embedding": "/v1/embeddings", "live": "/v1/live（WebSocket 透传，?model= + Bearer 或 ?key=）"}
 # 请求 kind -> model_kind 值
-_REQ_KIND_MAP = {"images": "image", "videos": "video", "audio_speech": "audio_tts",
-                 "audio_trans": "audio_trans", "embeddings": "embedding"}
+_REQ_KIND_MAP = {"images": "image", "images_edits": "image", "videos": "video",
+                 "audio_speech": "audio_tts", "audio_trans": "audio_trans",
+                 "embeddings": "embedding"}
 
 
 def _kind_guard(upstream, up_model: str, req_kind: str, in_fmt: str) -> Any:
@@ -601,6 +602,15 @@ async def _generate_endpoint(request: Request, kind: str):
 @app.post("/v1/images/generations")
 async def images_generations(request: Request):
     return await _generate_endpoint(request, "images")
+
+
+@app.post("/v1/images/edits")
+async def images_edits(request: Request):
+    """v2.2.10 R244：图像编辑/图生图（参考图）透传——请求体同 /v1/images（model/prompt +
+    参考图字段按上游契约填，如商汤 images:[{"image_url":…}]，Agnes 走 extra_body.image
+    在 /v1/images 上）→ 上游 /images/edits（extra.images_edits_path 可覆盖，全 URL 同体例）。
+    kind 匹配 image（_REQ_KIND_MAP）：标了 image 的模型放行、标了别的 400 指路、未标放行。"""
+    return await _generate_endpoint(request, "images_edits")
 
 
 @app.post("/v1/videos")

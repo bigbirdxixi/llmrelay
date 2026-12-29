@@ -8635,3 +8635,115 @@ def test_r243_image_demo_page(client):
         assert names == {"live", "chat", "image"}, names
     finally:
         config.DEMO_ENABLED = _orig
+# ---------------------------------------------------------------- v2.2.10 R244 /v1/images/edits 图像编辑/图生图透传端点
+def test_r244_images_edits_endpoint(client, hdr, upstream_port):
+    """v2.2.10 R244：POST /v1/images/edits 图像编辑/图生图（参考图）JSON 透传端点
+    （商汤 SenseNova token.sensenova.cn/v1/images/edits 契约：JSON images:[{"image_url":…}]，
+    非 OpenAI multipart；探测 2026-12-29 实测确认）：
+    - 正常透传：model 改写上游名 + 参考图字段原样（假上游 RECEIVED 断言）+ output_info 捕获产物 url
+    - 上游 4xx 透传 + error 行；未知模型 404 + model_not_found 行
+    - 绑定门禁：有绑定 key 调未绑模型 → 403 model_not_bound
+    - 不支持的上游类型（anthropic）→ 400 指路
+    - 非 JSON 200 兜底（坑 16）：text/plain body 原样回传 + output_info 记 bytes/ct
+    - kind guard：video 型标模型调 edits → 400 指 /v1/videos
+    - extra.images_edits_path 覆盖（自定义路径）路由正确"""
+    from tests import fake_upstream
+    r1 = client.post("/api/providers", headers=hdr, json={
+        "platform": "r244ed", "name": "R244 edits(fake)", "type": "openai",
+        "base_url": f"http://127.0.0.1:{upstream_port}/v1", "api_keys": ["pk"],
+        "models": ["edit-model", "m-editbad", "m-editplain", "vid-model"],
+        "extra": {"model_kind": {"edit-model": "image", "vid-model": "video"}}})
+    assert r1.status_code == 200, r1.text
+    r2 = client.post("/api/providers", headers=hdr, json={
+        "platform": "r244ed2", "name": "R244 edits override(fake)", "type": "openai",
+        "base_url": f"http://127.0.0.1:{upstream_port}/v1", "api_keys": ["pk"],
+        "models": ["ed2-model"],
+        "extra": {"images_edits_path":
+                  f"http://127.0.0.1:{upstream_port}/custom_image_edits"}})
+    assert r2.status_code == 200, r2.text
+    bh = {"authorization": f"Bearer {conftest._TEST_API_KEY}"}
+    store = client.app.state.store
+    try:
+        # ① 正常透传：images 参考图字段原样 + output_info 捕获 url
+        fake_upstream.RECEIVED.clear()
+        r = client.post("/v1/images/edits", headers=bh, json={
+            "model": "r244ed/edit-model", "prompt": "把背景换成雪山", "n": 1,
+            "watermark": False, "response_format": "url",
+            "images": [{"image_url": "data:image/png;base64,iVBORw0KGgo"}]})
+        assert r.status_code == 200, r.text
+        assert r.json()["data"][0]["url"].startswith(
+            "https://fake.example/edit-edit-model"), r.text
+        got = [x for x in fake_upstream.RECEIVED if x["path"] == "/v1/images/edits"]
+        assert got and got[0]["body"]["model"] == "edit-model", got
+        assert got[0]["body"]["images"] == [{"image_url": "data:image/png;base64,iVBORw0KGgo"}], \
+            "参考图字段必须原样透传"
+        okrow = [x for x in store.recent(5) if x.get("model") == "edit-model"
+                 and x.get("status") == "ok"]
+        assert okrow and "edit-edit-model" in okrow[0].get("output_info", ""), okrow
+
+        # ② 上游 4xx 透传 + error 行
+        r = client.post("/v1/images/edits", headers=bh,
+                        json={"model": "r244ed/m-editbad", "prompt": "x"})
+        assert r.status_code == 400 and "fake image edits rejected" in r.text, r.text
+        erow = [x for x in store.recent(5) if x.get("model") == "m-editbad"
+                and x.get("status") == "error"]
+        assert erow and erow[0].get("http_status") == 400, erow
+
+        # ③ 未知模型 404 + model_not_found 行
+        r = client.post("/v1/images/edits", headers=bh, json={"model": "no-such-r244"})
+        assert r.status_code == 404 and "model_not_found" in r.text, r.text
+        erow = [x for x in store.recent(5) if x.get("model") == "no-such-r244"
+                and x.get("status") == "error"]
+        assert erow and erow[0].get("http_status") == 404, erow
+
+        # ④ 绑定门禁 403
+        ck = client.post("/api/keys", headers=hdr, json={"label": "r244bound",
+                                                         "models": ["r244ed/m-editbad"]})
+        assert ck.status_code == 200, ck.text
+        kbh = {"authorization": f"Bearer {ck.json()['key']}"}
+        try:
+            r = client.post("/v1/images/edits", headers=kbh,
+                            json={"model": "r244ed/edit-model", "prompt": "x"})
+            assert r.status_code == 403 and "model_not_bound" in r.text, r.text
+        finally:
+            client.delete(f"/api/keys/{ck.json()['id']}", headers=hdr)
+
+        # ⑤ 不支持的上游类型（anthropic）→ 400 指路
+        r3 = client.post("/api/providers", headers=hdr, json={
+            "platform": "r244ant", "name": "R244 anthropic", "type": "anthropic",
+            "base_url": "https://api.example-anthropic.local", "api_keys": ["ak"],
+            "models": ["claude-x"]})
+        assert r3.status_code == 200, r3.text
+        try:
+            r = client.post("/v1/images/edits", headers=bh,
+                            json={"model": "r244ant/claude-x", "prompt": "x"})
+            assert r.status_code == 400 and "OpenAI" in r.text, r.text
+        finally:
+            client.delete("/api/providers/r244ant", headers=hdr)
+
+        # ⑥ 非 JSON 200 兜底（坑 16）
+        r = client.post("/v1/images/edits", headers=bh,
+                        json={"model": "r244ed/m-editplain", "prompt": "x"})
+        assert r.status_code == 200 and r.text == "fake plain image bytes", \
+            (r.status_code, r.text[:100])
+        okrow = [x for x in store.recent(5) if x.get("model") == "m-editplain"
+                 and x.get("status") == "ok"]
+        assert okrow and "text/plain" in okrow[0].get("output_info", ""), okrow
+
+        # ⑦ kind guard：video 型模型调 edits → 400 指 /v1/videos
+        r = client.post("/v1/images/edits", headers=bh,
+                        json={"model": "r244ed/vid-model", "prompt": "x"})
+        assert r.status_code == 400 and "model_kind_mismatch" in r.text, r.text
+        assert "/v1/videos" in r.text, r.text
+
+        # ⑧ extra.images_edits_path 覆盖
+        fake_upstream.RECEIVED.clear()
+        r = client.post("/v1/images/edits", headers=bh,
+                        json={"model": "r244ed2/ed2-model", "prompt": "x",
+                              "images": [{"image_url": "https://a.example/a.png"}]})
+        assert r.status_code == 200 and "custom-edit-ed2-model" in r.text, r.text
+        got = [x for x in fake_upstream.RECEIVED if x["path"] == "/custom_image_edits"]
+        assert got and got[0]["body"]["model"] == "ed2-model", got
+    finally:
+        client.delete("/api/providers/r244ed", headers=hdr)
+        client.delete("/api/providers/r244ed2", headers=hdr)

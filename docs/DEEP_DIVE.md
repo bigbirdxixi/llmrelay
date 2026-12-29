@@ -241,7 +241,7 @@ ollama（`ollama.com/v1`）实测接受 `reasoning_effort:"none"`，正常返回
   只能以 SSE 错误帧收尾（HTTP 已 200，不再做聚合 failover），下游首字前断开则取消在飞的上游请求并记 `aborted`。
 - **httpx 流式响应必须 `aclose()`**：在生成器的 `finally` 里收尾，客户端断开也不漏连接。
 - **只有在上游还没开始回内容前才能重试**：一旦有字节发给客户端，换 key 重试会造成重复输出。
-- **生成类端点透传（v2.0.0；embedding 支持 v2.0.2）**：`/v1/images` / `/v1/videos` / `/v1/audio`（TTS 走 JSON 体、转写走 multipart）/ `/v1/embeddings`
+- **生成类端点透传（v2.0.0；embedding 支持 v2.0.2；图生图/参考图 v2.2.10 R244）**：`/v1/images` / `/v1/images/edits`（JSON，参考图字段按上游契约——商汤 SenseNova `images:[{"image_url":…}]`，Agnes 参考图走 `extra_body.image` 在 `/v1/images` 上；路径可给 `extra.images_edits_path` 完整 URL）/ `/v1/videos` / `/v1/audio`（TTS 走 JSON 体、转写走 multipart）/ `/v1/embeddings`
   按端点原样透传（只换 model 别名路由）；「拉模型」签名可识别时自动回填 `extra.model_kind`
   （embedding 模型：chat 端点遇 embedding 特征 4xx 判 embed 保留并回填；报错没提示但模型名含 embed
   的 embedding-only 模型（如 Google gemini-embedding-*，chat 端点 404 "models/… is not found" 无端点提示）

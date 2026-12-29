@@ -110,6 +110,10 @@ class Upstream(BaseModel):
             # 生成类端点（v2.0.0 透传）：默认 OpenAI/通用风格路径，
             # 平台可用 extra 的 images_path / videos_path / audio_speech_path / audio_trans_path 覆盖
             "images": "/images/generations",
+            # 图像编辑/图生图（v2.2.10 R244）：参考图走独立端点（如商汤 SenseNova
+            # token.sensenova.cn/v1/images/edits，JSON images:[{"image_url":…}]）；
+            # 平台可用 extra.images_edits_path 覆盖（http(s):// 全 URL 同体例）
+            "images_edits": "/images/edits",
             "videos": "/videos",
             # 视频任务状态查询（GET，v2.0.0）：默认与创建同路径；上游查询地址独立时
             # （如 Agnes 走 /agnesapi?video_id=..）用 extra.videos_status_path 给完整 URL
