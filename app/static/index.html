@@ -314,17 +314,26 @@ tbody tr:hover td{background:#101a28}
 .mrow input.mctx{flex:0 0 96px;width:96px;padding:5px 8px;font-size:12.5px}
 .mrow input.mctx::-webkit-outer-spin-button,.mrow input.mctx::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 .mrow input.mctx{-moz-appearance:textfield}
-/* v2.2.10 R245：图像能力输入区（类型=图像 的行内整块）/ 视觉输入开关（聊天行） */
-.mcaps{margin-top:4px;padding:5px 8px 5px 0;font-size:11.5px;color:var(--dim);border-top:1px dashed var(--line)}
-.mcrow{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin-top:3px}
-.mcaps .mcx{font-weight:600;color:var(--muted)}
-.mcaps label{display:inline-flex;gap:4px;align-items:center;cursor:pointer}
-.mcaps select,.mcaps input{font-size:11.5px;padding:3px 6px;background:var(--bg2);color:var(--text);border:1px solid var(--line);border-radius:6px}
-.mcaps input[type=number]{width:44px}
-.mcaps input[type=text]{width:190px}
-.mcaps select{max-width:150px}
+/* v2.2.10 R245 → R249：图像能力输入区——栅格两列（行标签 64px + 控件区），
+   控件在自身区域内 flex 换行、不跨列串排；行标签与各行控件纵向对齐 */
+.mcaps{margin-top:4px;padding:6px 10px 6px 0;font-size:11.5px;color:var(--dim);border-top:1px dashed var(--line)}
+.mcrow{display:grid;grid-template-columns:64px 1fr;column-gap:10px;row-gap:5px;align-items:center;margin-top:4px}
+.mcx{font-weight:600;color:var(--muted);font-size:11.5px}
+.mcctl{display:flex;flex-wrap:wrap;gap:5px 10px;align-items:center;min-width:0}
+.mck{display:inline-flex;gap:4px;align-items:center;cursor:pointer;white-space:nowrap}
+.mclab{white-space:nowrap;color:var(--muted)}
+.mcunit{white-space:nowrap}
+.mcaps select,.mcaps input{font-size:11.5px;padding:3px 6px;background:var(--bg2);color:var(--text);
+  border:1px solid var(--line);border-radius:6px;outline:none}
+.mcaps select:focus,.mcaps input:focus{border-color:var(--accent)}
+.mcaps input[type=number]{width:42px}
+.mcaps select{max-width:130px}
+.mcaps .mc_out{max-width:84px}
+.mcaps .mc_field{width:88px}
+.mcaps .mc_szval{width:170px}
+.mcaps .mc_ratio{width:120px}
+.mcaps .mc_qual{width:100px}
 .mcaps input[type=checkbox]{width:13px;height:13px;accent-color:var(--accent)}
-.mcaps .mcrow span{white-space:nowrap}
 .mhead .hcell.hctx{width:96px;flex:0 0 auto}
 /* 模型列表首排表头：sticky 置顶（列表 240px 内滚动时不随动），列宽与行控件 1:1（同 30px 首列栅格） */
 .mhead{display:grid;grid-template-columns:30px minmax(0,1fr);gap:0 8px;position:sticky;top:0;z-index:2;
@@ -1672,15 +1681,12 @@ async function editProvider(platform){
   for (const [a, t] of Object.entries(S.editModelMap)) if (!S.editAlias[t]) S.editAlias[t] = a;
   // 模型类型（生成类/embedding）：extra.model_kind 模型名 -> image|video|audio_tts|audio_trans|embedding（聊天模型无条目）
   S.editKind = Object.assign({}, ((p && p.extra) || {}).model_kind || {});
-  // v2.2.10 R245：图像能力描述符（extra.model_image_caps 裸名 -> caps 对象）与视觉输入开关
-  // （extra.model_vision_input 裸名 -> true）——只预填当前模型清单内的条目（同 editKind 体例）
-  S.editCaps = {}; S.editVision = {};
+  // v2.2.10 R245/R248：图像能力描述符（extra.model_image_caps 裸名 -> caps 对象）——只预填当前模型清单内的条目
+  // （同 editKind 体例）；视觉输入开关 R248 取消（chat demo 附图对所有 chat 模型默认支持，不再 JSON 配置）
+  S.editCaps = {};
   { const _cp = ex.model_image_caps;
     if (_cp && typeof _cp === "object")
       for (const m of S.editModels) if (_cp[m] && typeof _cp[m] === "object") S.editCaps[m] = JSON.parse(JSON.stringify(_cp[m])); }
-  { const _vi = ex.model_vision_input;
-    if (_vi && typeof _vi === "object")
-      for (const m of S.editModels) if (_vi[m]) S.editVision[m] = true; }
   // v2.1.0 R156 → v2.1.2 R182：价格规则绑定——加载该平台已有绑定
   // （extra.model_pricing_rule 裸模型名 -> 规则名）进 S.editRule（旧行内 5 价格输入已废弃）
   S.editRule = Object.assign({}, ex.model_pricing_rule || {});
@@ -1762,10 +1768,10 @@ async function editProvider(platform){
         <input id="f_manualmodel" placeholder="手动输入模型名" style="width:150px;padding:6px 8px;font-size:12.5px">
         <button class="btn sm" onclick="addManualModel()">＋添加</button>
       </div></div>
-    <div class="field"><label>模型级设置：<br>「类型」选生成类/embedding（图像/视频/音频/embedding）后走 /v1/images /v1/videos /v1/audio /v1/embeddings 透传，聊天端点调它会 400 指路<br>「别名」自动写入 model_map；点 × 删除该模型（其价格规则绑定一并清掉）<br>「上下文大小」填该模型上游可接收的最大 token 窗口（正整数），relay 经 /v1/models 的 context_length 暴露给客户端；留空 = 跟随上游声明（拉模型抓取上游 /models 声明的窗口：声明了则透传、没声明则不暴露）；填了 = 自定义覆盖上游（'*' 通配兜底在高级 JSON 维护）<br>「价格规则」在 设置 → 价格规则 维护：选中后成功调用按该规则计费，不选 = 免费只统计消费<br>「思考模式」默认跟随客户端；选「关闭」才会改上游请求（「关闭写法」手选实发字段，默认自动解析，悬停该下拉框可见解析结果）<br>「图像能力」区（类型选「图像模型」时整块显出）：勾选功能、参考图传法（无/内联本端点/edits 端点）、尺寸与比例选项、质量、出图张数、附加参数开关 → 自动写进 extra.model_image_caps；类型=聊天模型的「支持图片输入」勾选项 → extra.model_vision_input（chat demo 据此显附图按钮）<br>列表第一排为列头（模型名/模型类型/别名/上下文大小/价格规则/思考模式/关闭写法），表头不随列表滚动</label>
+    <div class="field"><label>模型级设置：<br>「类型」选生成类/embedding（图像/视频/音频/embedding）后走 /v1/images /v1/videos /v1/audio /v1/embeddings 透传，聊天端点调它会 400 指路<br>「别名」自动写入 model_map；点 × 删除该模型（其价格规则绑定一并清掉）<br>「上下文大小」填该模型上游可接收的最大 token 窗口（正整数），relay 经 /v1/models 的 context_length 暴露给客户端；留空 = 跟随上游声明（拉模型抓取上游 /models 声明的窗口：声明了则透传、没声明则不暴露）；填了 = 自定义覆盖上游（'*' 通配兜底在高级 JSON 维护）<br>「价格规则」在 设置 → 价格规则 维护：选中后成功调用按该规则计费，不选 = 免费只统计消费<br>「思考模式」默认跟随客户端；选「关闭」才会改上游请求（「关闭写法」手选实发字段，默认自动解析，悬停该下拉框可见解析结果）<br>「图像能力」区（类型选「图像模型」时整块显出）：功能勾选 / 参考图传法（无·内联本端点·edits 端点）/ 尺寸与比例、质量 / 出图张数与附加参数 → 自动写进 extra.model_image_caps（image demo 页据此渲染参考图区与参数面板；未配置 = 文生图表单兜底）。chat demo 的附图对所有 chat 模型默认支持，无需单独配置（R248 起）<br>列表第一排为列头（模型名/模型类型/别名/上下文大小/价格规则/思考模式/关闭写法），表头不随列表滚动</label>
       <div id="f_modelrows" class="modelrows"></div>
     </div>
-    <div class="field"><div class="lblrow"><label>高级配置 JSON（可选：headers / chat_path / default_max_tokens 等；model_map 由「别名」列、model_kind 由「类型」列、model_context_length 由「上下文大小」列、model_image_caps / model_vision_input 由行内「图像能力」输入区自动生成（仅 '*' 通配兜底在此手写），不必手写；model_upstream_meta 由 relay 拉模型时自动维护（上游声明快照，手改无效），不在此显示）</label><button class="btn sm" onclick="copyExtraJson()" title="复制文本框中的 JSON 到剪贴板">复制</button></div>
+    <div class="field"><div class="lblrow"><label>高级配置 JSON（可选：headers / chat_path / default_max_tokens 等；model_map 由「别名」列、model_kind 由「类型」列、model_context_length 由「上下文大小」列、model_image_caps 由行内「图像能力」输入区自动生成（仅 '*' 通配兜底在此手写；model_vision_input 键 R248 起取消，旧数据残留保存时自动清除），不必手写；model_upstream_meta 由 relay 拉模型时自动维护（上游声明快照，手改无效），不在此显示）</label><button class="btn sm" onclick="copyExtraJson()" title="复制文本框中的 JSON 到剪贴板">复制</button></div>
       <textarea id="f_extra" rows="8" class="mono">${esc(JSON.stringify(_extraWithoutMeta((p && p.extra) || {}), null, 2))}</textarea></div>
     <div class="row" style="justify-content:flex-end">
       <button class="btn" onclick="closeModal()">取消</button>
@@ -1924,7 +1930,7 @@ function kindChanged(sel){
   // 生成类模型没有思考策略/关闭写法：置灰这两列
   const gen = !!sel.value;
   row.querySelectorAll(".mrs,.mrf").forEach(el => { el.disabled = gen; el.style.opacity = gen ? ".45" : ""; });
-  // v2.2.10 R245：类型切换要显隐「图像能力输入区 / 支持图片输入」——重渲模型清单（状态在 S.*，重渲不丢）
+  // v2.2.10 R245 → R249：类型切换要显隐「图像能力输入区」——重渲模型清单（状态在 S.*，重渲不丢）
   renderModelReasoning();
 }
 
@@ -1983,8 +1989,9 @@ function renderModelReasoning(){
     const ruleSel = `<select class="mprule" title="${k === "live" ? "价格规则：Live 实时对话按此规则原样计费（同 chat 5 字段口径，会话结束结算）——token 数取上游 usageMetadata → 输入/输出/缓存费，会话时长 → 秒费，每次会话 → 请求费；填了哪几项就按哪几项算，未选/全 0 = 免费只统计（设置 → 价格规则 维护）" : "价格规则：选中后该模型的成功调用按此规则的五项价格计费（设置 → 价格规则 维护）"}" onchange="ruleChanged(this)">${rulOpts}</select>`;
     const _upCtx = parseInt((((S.availCtx || {})[S.editingPlatform]) || {})[m], 10);
     const ctxPh = (_upCtx > 0) ? ("上游 " + _upCtx) : "跟随上游";
-    // v2.2.10 R245：图像能力描述符输入区（类型=图像 时整块显）/ 视觉输入开关（聊天模型行）
-    // ——结构化输入框（「上下文大小」同体例：列即权威、自动组进 extra.model_image_caps / model_vision_input）
+    // v2.2.10 R245 → R248/R249：图像能力描述符输入区（类型=图像 时整块显）——结构化输入框
+    // （「上下文大小」同体例：输入区即权威、自动组进 extra.model_image_caps，不手写裸 JSON）；
+    // R249 重排：两列栅格（行标签 40px + 控件区），控件在自身区域内换行，不跨列串排
     const cap = S.editCaps[m] || {};
     const _fns = cap.fns || ["t2i"];
     const _ii = cap.input_images || {};
@@ -1994,39 +2001,48 @@ function renderModelReasoning(){
       const _st = _ii.style || "none";
       const _pm = cap.params || [];
       capsHtml = `<div class="mcaps" data-model="${esc(m)}">
-        <div class="mcrow"><span class="mcx">图像能力</span>
-          <label><input type="checkbox" class="mc_fnt2i" ${_fns.indexOf("t2i") >= 0 ? "checked" : ""}/> 文生图</label>
-          <label><input type="checkbox" class="mc_fne" ${_fns.indexOf("edit") >= 0 ? "checked" : ""}/> 图生图</label>
-          <select class="mc_style" title="参考图（图生图）传法：无 = 该模型只出文生图；内联 = 参考图挂在 /v1/images 请求体（字段名在右）；edits 端点 = 走 /v1/images/edits（JSON images 字段，如商汤）">
-            <option value="none" ${_st === "none" ? "selected" : ""}>参考图：无（仅文生图）</option>
-            <option value="inline" ${_st === "inline" ? "selected" : ""}>内联本端点</option>
-            <option value="edits" ${_st === "edits" ? "selected" : ""}>edits 端点</option></select>
-          <input class="mc_field" type="text" placeholder="内联字段名（image）" value="${esc(_ii.field || "")}" title="内联参考图在 /v1/images 请求体顶格的字段名（Agnes 为 image；留空默认 image）"/>
-          <span>参考图至多 <input class="mc_max" type="number" min="1" max="9" value="${esc(_ii.max != null ? _ii.max : 3)}"/> 张</span>
+        <div class="mcrow">
+          <span class="mcx">功能与参考图</span>
+          <div class="mcctl">
+            <label class="mck"><input type="checkbox" class="mc_fnt2i" ${_fns.indexOf("t2i") >= 0 ? "checked" : ""}/> 文生图</label>
+            <label class="mck"><input type="checkbox" class="mc_fne" ${_fns.indexOf("edit") >= 0 ? "checked" : ""}/> 图生图</label>
+            <span class="mclab">参考图传法</span>
+            <select class="mc_style" title="参考图（图生图）传法：无 = 该模型只出文生图；内联 = 参考图挂在 /v1/images 请求体（字段名在右）；edits 端点 = 走 /v1/images/edits（JSON images 字段，如商汤）" onchange="mcStyleToggle(this)">
+              <option value="none" ${_st === "none" ? "selected" : ""}>无（仅文生图）</option>
+              <option value="inline" ${_st === "inline" ? "selected" : ""}>内联本端点</option>
+              <option value="edits" ${_st === "edits" ? "selected" : ""}>edits 端点</option></select>
+            <span class="mc_fieldwrap" style="${_st === "inline" ? "" : "display:none"}">
+              <input class="mc_field" type="text" placeholder="字段名（image）" value="${esc(_ii.field || "")}" title="内联参考图在 /v1/images 请求体顶格的字段名（Agnes 为 image；留空默认 image）"/>
+            </span>
+            <span class="mclab">至多</span><input class="mc_max" type="number" min="1" max="9" value="${esc(_ii.max != null ? _ii.max : 3)}"/> <span class="mcunit">张</span>
+          </div>
         </div>
         <div class="mcrow">
-          <select class="mc_szstyle" title="尺寸体系：上游默认 = 不提示；档位 = 1K/2K/3K/4K 类；精确值 = WxH">
-            <option value="" ${(_sz.style || "") === "" ? "selected" : ""}>尺寸：上游默认</option>
-            <option value="tiers" ${_sz.style === "tiers" ? "selected" : ""}>档位</option>
-            <option value="exact" ${_sz.style === "exact" ? "selected" : ""}>精确值</option></select>
-          <input class="mc_szval" type="text" placeholder="尺寸选项（1K,2K,4K 或 1024x1024,768x1664）" value="${esc(_sz.values || "")}" title="逗号分隔的尺寸可选值（档位选「1K,2K,…」；精确值选「1024x1024,768x1664,…」；留空 = 不给尺寸选择）"/>
-          <input class="mc_ratio" type="text" placeholder="比例（1:1,16:9,…）" value="${esc(_sz.ratios || "")}" title="逗号分隔的比例可选值（留空 = 不给比例选择）"/>
-          <input class="mc_qual" type="text" placeholder="质量（standard,hd）" value="${esc(cap.quality || "")}" title="逗号分隔的质量选项（留空 = 不显示质量选择）"/>
-          <span>出图至多 <input class="mc_nmax" type="number" min="1" max="8" value="${esc(cap.n_max != null ? cap.n_max : 4)}"/> 张</span>
+          <span class="mcx">尺寸与质量</span>
+          <div class="mcctl">
+            <select class="mc_szstyle" title="尺寸体系：上游默认 = 不给尺寸选择；档位 = 1K/2K/3K/4K 类；精确值 = WxH">
+              <option value="" ${(_sz.style || "") === "" ? "selected" : ""}>上游默认</option>
+              <option value="tiers" ${_sz.style === "tiers" ? "selected" : ""}>档位</option>
+              <option value="exact" ${_sz.style === "exact" ? "selected" : ""}>精确值</option></select>
+            <input class="mc_szval" type="text" placeholder="尺寸选项（1K,2K,4K 或 1024x1024,768x1664）" value="${esc(_sz.values || "")}" title="逗号分隔的尺寸可选值（档位选「1K,2K,…」；精确值选「1024x1024,768x1664,…」；留空 = 不给尺寸选择）"/>
+            <input class="mc_ratio" type="text" placeholder="比例（1:1,16:9,…）" value="${esc(_sz.ratios || "")}" title="逗号分隔的比例可选值（留空 = 不给比例选择）"/>
+            <input class="mc_qual" type="text" placeholder="质量（standard,hd）" value="${esc(cap.quality || "")}" title="逗号分隔的质量选项（留空 = 不显示质量选择）"/>
+          </div>
         </div>
         <div class="mcrow">
-          <label><input type="checkbox" class="mc_p_wm" ${_pm.indexOf("watermark") >= 0 ? "checked" : ""}/> 水印</label>
-          <label><input type="checkbox" class="mc_p_seed" ${_pm.indexOf("seed") >= 0 ? "checked" : ""}/> seed</label>
-          <label><input type="checkbox" class="mc_p_neg" ${_pm.indexOf("negative_prompt") >= 0 ? "checked" : ""}/> 负面提示</label>
-          <select class="mc_out" title="输出形态：自动 = url / b64 都兼容（demo 页自动识别）">
-            <option value="" ${(cap.output || "") === "" ? "selected" : ""}>输出：自动</option>
-            <option value="url" ${cap.output === "url" ? "selected" : ""}>url</option>
-            <option value="b64" ${cap.output === "b64" ? "selected" : ""}>b64</option></select>
+          <span class="mcx">出图与输出</span>
+          <div class="mcctl">
+            <span class="mclab">至多</span><input class="mc_nmax" type="number" min="1" max="8" value="${esc(cap.n_max != null ? cap.n_max : 4)}"/> <span class="mcunit">张</span>
+            <label class="mck"><input type="checkbox" class="mc_p_wm" ${_pm.indexOf("watermark") >= 0 ? "checked" : ""}/> 水印</label>
+            <label class="mck"><input type="checkbox" class="mc_p_seed" ${_pm.indexOf("seed") >= 0 ? "checked" : ""}/> seed</label>
+            <label class="mck"><input type="checkbox" class="mc_p_neg" ${_pm.indexOf("negative_prompt") >= 0 ? "checked" : ""}/> 负面提示</label>
+            <select class="mc_out" title="输出形态：自动 = url / b64 都兼容（demo 页自动识别）">
+              <option value="" ${(cap.output || "") === "" ? "selected" : ""}>自动</option>
+              <option value="url" ${cap.output === "url" ? "selected" : ""}>url</option>
+              <option value="b64" ${cap.output === "b64" ? "selected" : ""}>b64</option></select>
+          </div>
         </div>
       </div>`;
-    } else if (k === "") {
-      capsHtml = `<div class="mcaps mcapv"><span class="mcx">理解</span>
-        <label><input type="checkbox" class="mc_vision" ${S.editVision[m] ? "checked" : ""}/> 支持图片输入（chat demo 可附图做图→文描述）</label></div>`;
     }
     return `<div class="mrow" data-model="${esc(m)}">
       <button class="mdel" title="删除这个模型（连同其价格规则绑定）" onclick="delModel('${esc(m)}')">×</button>
@@ -2058,14 +2074,13 @@ function renderModelReasoning(){
   });
 }
 
-/* v2.2.10 R245：图像能力描述符——行内输入区收进 S.editCaps（裸模型名 -> caps 对象，仅改过的行有条目）；
-   聊天行的视觉输入开关系 S.editVision（裸名 -> true）。保存时随 extra.model_image_caps / model_vision_input 提交。 */
+/* v2.2.10 R245 → R248/R249：图像能力描述符——行内输入区收进 S.editCaps（裸模型名 -> caps 对象，仅改过的行有条目）。
+   保存时随 extra.model_image_caps 提交（R248 起 model_vision_input 机制取消：chat 模型附图默认支持，
+   且保存时自动清掉旧数据里残留的 model_vision_input）。 */
 function capsChanged(row){
   if(!row) return;
   const m = row.dataset.model;
-  const v = row.querySelector(".mc_vision");
-  if(v){ if(v.checked) S.editVision[m] = true; else delete S.editVision[m]; }
-  const caps = row.querySelector(".mcaps:not(.mcapv)");
+  const caps = row.querySelector(".mcaps");
   if(!caps) return;
   const q = sel => caps.querySelector(sel);
   const fns = [];
@@ -2096,6 +2111,14 @@ function capsChanged(row){
   const out = q(".mc_out").value;
   if(out) obj.output = out;
   S.editCaps[m] = obj;
+}
+
+/* v2.2.10 R249：参考图传法 = 内联本端点 时显出「字段名」输入框（其它选法隐藏，不收集其值） */
+function mcStyleToggle(sel){
+  const caps = sel.closest(".mcaps");
+  const wrap = caps.querySelector(".mc_fieldwrap");
+  if(wrap) wrap.style.display = (sel.value === "inline") ? "" : "none";
+  capsChanged(sel.closest(".mrow"));
 }
 
 /* 「关闭思考」解析预览：结果写进「关闭写法」下拉框的 title（悬停显示），不占版面。
@@ -2233,14 +2256,11 @@ function applyPreset(platform){
   { const _cl = (x.extra || {}).model_context_length;
     if (_cl && typeof _cl === "object")
       for (const m of S.editModels) if (_cl[m] != null && String(_cl[m]) !== "") S.editCtx[m] = String(_cl[m]); }
-  // v2.2.10 R245：模板预填图像能力描述符 / 视觉输入开关（同 editCtx 体例）
-  S.editCaps = {}; S.editVision = {};
+  // v2.2.10 R245/R248：模板预填图像能力描述符（R248 起视觉输入开关取消，chat 模型附图默认支持）
+  S.editCaps = {};
   { const _cp = (x.extra || {}).model_image_caps;
     if (_cp && typeof _cp === "object")
       for (const m of S.editModels) if (_cp[m] && typeof _cp[m] === "object") S.editCaps[m] = JSON.parse(JSON.stringify(_cp[m])); }
-  { const _vi = (x.extra || {}).model_vision_input;
-    if (_vi && typeof _vi === "object")
-      for (const m of S.editModels) if (_vi[m]) S.editVision[m] = true; }
   $("#f_extra").value = JSON.stringify(_extraWithoutMeta(x.extra || {}), null, 2);
   renderModelReasoning();
   if(x.thinking_off && x.thinking_off !== "auto"){
@@ -2324,7 +2344,7 @@ async function saveProvider(platform){
     }
     if (Object.keys(_ctx).length) extra.model_context_length = _ctx; else delete extra.model_context_length;
   }
-  // v2.2.10 R245：图像能力描述符（extra.model_image_caps）/ 视觉输入（extra.model_vision_input）——输入区即权威：
+  // v2.2.10 R245 → R248：图像能力描述符（extra.model_image_caps）——输入区即权威：
   // 图像行改过才有条目（S.editCaps 未触碰的行不写，避免默认值污染），删掉的模型不留陈旧条目（同 model_kind 体例）
   extra.model_image_caps = {};
   for (const m of S.editModels){
@@ -2333,9 +2353,8 @@ async function saveProvider(platform){
     if (c && typeof c === "object" && Object.keys(c).length) extra.model_image_caps[m] = c;
   }
   if (!Object.keys(extra.model_image_caps).length) delete extra.model_image_caps;
-  extra.model_vision_input = {};
-  for (const m of S.editModels) if (S.editVision[m]) extra.model_vision_input[m] = true;
-  if (!Object.keys(extra.model_vision_input).length) delete extra.model_vision_input;
+  // R248：model_vision_input 机制取消（chat 模型附图默认支持，不再 JSON 配置）——清掉旧数据残留键
+  delete extra.model_vision_input;
   // v2.1.3 R193：权重来自每行独立权重输入框（替代旧行尾 :N 解析）；掩码行保持原样交后端掩码合并
   const _rows = (S.editKeyRows || []).filter(r => (r.key || "").trim());
   const keys = _rows.map(r => r.key.trim());

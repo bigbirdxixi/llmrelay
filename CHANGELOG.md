@@ -26,6 +26,10 @@
 - **载荷规格**：有附图时 user 消息 content 变多模态块（`[{type:"text"},{type:"image_url",image_url:{url:dataURI}}…]` OpenAI 内容块格式），**请求体顶层字段仍固定 model/messages/stream/stream_options**（image 是 content 块不是新能力字段——demo 载荷规格不破）；无附图保持字符串 content（旧客户端形态不破）；附图随该轮请求一次性发出并保留在 `turns`（多轮可追问「图里那个 X 是什么」）。
 - 用户气泡内附图缩略回显（仅回显，不持久化）；**服务器不落盘**（无上传端点、relay 无图片写盘路径）。回归 `test_r247_chat_page_attachments`（10 个页面锚点 + 载荷顶层字段不扩展断言）
 
+**R248 取消 model_vision_input 视觉输入勾选（chat demo 附图对所有 chat 模型默认支持，不再 JSON 配置）**：用户定案——「支持图片输入」不该单独勾选进 JSON，图→文是 chat 模型的默认能力。改动：`registry.model_index` 两处不再挂 `vision_input` 键（`model_image_caps` 保留）；`main` 列表投影 + 单查同步撤钩（`/v1/models` 条目不再带 `vision_input`）；`index.html` 撤「支持图片输入」勾选行与 `S.editVision` 全链路（加载/模板预填/保存组写），**保存平台时自动 `delete extra.model_vision_input`**（旧数据残留键惰性清除，extra 自由键仍合法存储）；`chat.html` 📎 按钮改「有模型即显」（`attBtn.hidden = !modelSel.value`），撤非 vision 模型红字守卫（个别不支持图片输入的模型由上游报错在结果区可见，demo 仅验证用途）。**服务器不落盘不变**（图片仅请求体 DataURI 内存透传，无上传端点/写盘路径）。文档：README「extra 高级项」model_vision_input 标「R248 起取消」；回归 `test_r245`（vision_input 负向断言）+ 新增 `test_r248_vision_input_dropped_layout_regrid`
+
+**R249 图像能力输入区重排（栅格两列：行标签 + 控件区，控件在自身区域内换行不跨列串排）**：用户定案——「图像模型的图像设置参数排版有问题，重新安排排列，视觉验证过后再上 8800 验收」。改动全在 `index.html` 平台编辑弹窗：`mcaps` 区从平铺 flex 换行（控件与标签混排、换行跨串）改为**每行 grid 两列（行标签 64px + `mcctl` 控件区）**，控件在控件区内 flex 换行；三行标签「功能与参考图 / 尺寸与质量 / 出图与输出」纵向对齐；「参考图传法」=内联本端点 时才显「字段名」输入框（`mc_fieldwrap` + `mcStyleToggle`，其它选法隐藏且不收集其值）；内嵌小标签（参考图传法/至多…张）与单位 span 走 `.mclab/.mcunit`。回归 `test_r248`（栅格/控件区/条件显隐锚点）
+
 ## [2.2.9] - 2026-12-29
 
 ### 概览页 / 用量统计页数据展示优化（R230–R241）

@@ -226,7 +226,7 @@ ANTHROPIC_AUTH_TOKEN=«redacted:sk-…»
   `model_kind` 模型类型表 `{模型名: image|video|audio_tts|audio_trans|embedding}`（「拉模型」签名可识别时自动回填，也可手写补）、
   `model_image_caps` 图像能力描述符 `{模型名: {fns:[t2i,edit?], input_images:{style:none|inline|edits, field?, max}, size:{style:tiers|exact, values, ratios}, quality, n_max, params:[watermark,seed,negative_prompt], output:url|b64}}`
   （v2.2.10 R245：平台编辑弹窗「图像能力」输入区自动组写，`/v1/models` 条目原样透出 `image_caps`，image demo 页据此渲染参考图区与参数面板；未配置 = 文生图表单兜底）、
-  `model_vision_input` 视觉输入开关 `{模型名: true}`（v2.2.10 R245：chat 型模型支持 `image_url` 图片输入，`/v1/models` 透出 `vision_input`，chat demo 据此显附图按钮；图片仅请求体 DataURI 透传、不落盘）、
+  `model_vision_input`（**v2.2.10 R248 起取消**：chat demo 附图对所有 chat 模型默认支持、不再 JSON 配置；`image_url` 图片仅请求体 DataURI 内存透传不落盘；旧数据里残留该键在平台保存时自动清除）、
   `headers` 额外请求头、`anthropic_version` / `anthropic_beta` Anthropic 版本头、
   `default_max_tokens`（OpenAI→Anthropic 转换时补的必填项）、
   `inject_stream_usage`（流式时主动向上游要 usage，默认 true）、

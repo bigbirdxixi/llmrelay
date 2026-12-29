@@ -8751,11 +8751,11 @@ def test_r244_images_edits_endpoint(client, hdr, upstream_port):
 
 # ---------------------------------------------------------------- v2.2.10 R245 图像能力描述符 /v1/models 合成透出 + 控制台输入框
 def test_r245_image_caps_vision_input_model_index(client, hdr, upstream_port):
-    """v2.2.10 R245：模型级能力描述符（extra.model_image_caps 图像能力 / extra.model_vision_input
-    视觉输入）经 registry.model_index 合成进 /v1/models 条目（image_caps / vision_input 字段，
-    R214 context_length 同体例；未配置模型不带键）；单查 /v1/models/{id} 同透出；
-    管理端 API extra 原样往返（控制台输入框组写的落库形态）；PRESET 三平台 note 含图像能力推荐值；
-    控制台页结构锚点（输入区/开关/保存组写函数存在）。"""
+    """v2.2.10 R245 → R248：模型级图像能力描述符（extra.model_image_caps）经
+    registry.model_index 合成进 /v1/models 条目（image_caps 字段，R214 context_length 同体例；
+    未配置模型不带键）；单查 /v1/models/{id} 同透出；管理端 API extra 原样往返（控制台输入框
+    组写的落库形态）；PRESET 三平台 note 含图像能力推荐值；控制台页结构锚点（输入区/保存组写函数）。
+    R248 定案修订：model_vision_input 开关取消——旧数据残留该键时 /v1/models 不再透出 vision_input。"""
     import app.admin as admin
     r1 = client.post("/api/providers", headers=hdr, json={
         "platform": "r245cp", "name": "R245 caps(fake)", "type": "openai",
@@ -8770,6 +8770,7 @@ def test_r245_image_caps_vision_input_model_index(client, hdr, upstream_port):
                          "ratios": "1:1,16:9"},
                 "quality": "standard,hd", "n_max": 1,
                 "params": ["watermark", "seed"], "output": "url"}},
+            # R248 前旧数据残留键（模拟历史平台 extra）——extra 自由键仍合法，但不再驱动 /v1/models
             "model_vision_input": {"vlm-model": True},
         }})
     assert r1.status_code == 200, r1.text
@@ -8785,16 +8786,18 @@ def test_r245_image_caps_vision_input_model_index(client, hdr, upstream_port):
                                  "ratios": "1:1,16:9"},
                         "quality": "standard,hd", "n_max": 1,
                         "params": ["watermark", "seed"], "output": "url"}, caps
-        assert byid["r245cp/vlm-model"].get("vision_input") is True
+        # R248：vision_input 不再透出（旧数据残留键惰性，chat 附图对所有 chat 模型默认支持）
+        assert "vision_input" not in byid["r245cp/vlm-model"], byid["r245cp/vlm-model"]
         # 未配置模型不带键（缺省 = 今天行为）
         assert "image_caps" not in byid["r245cp/plain-chat"], byid["r245cp/plain-chat"]
         assert "vision_input" not in byid["r245cp/plain-chat"]
         # 单查同透出
         m1 = client.get("/v1/models/r245cp/img-model", headers=bh)
         assert m1.status_code == 200 and m1.json().get("image_caps") == caps, m1.text[:200]
+        assert "vision_input" not in m1.json()
         m2 = client.get("/v1/models/r245cp/vlm-model", headers=bh)
-        assert m2.status_code == 200 and m2.json().get("vision_input") is True
-        # 管理端列表 extra 原样往返（控制台输入框组写形态 = 落库形态；无单查路由，走列表）
+        assert m2.status_code == 200 and "vision_input" not in m2.json(), m2.text[:200]
+        # 管理端列表 extra 原样往返（旧键仍合法存储，仅不再驱动透出）
         pl = client.get("/api/providers", headers=hdr)
         assert pl.status_code == 200, pl.text
         prow = next(x for x in pl.json()["data"] if x["platform"] == "r245cp")
@@ -8810,12 +8813,14 @@ def test_r245_image_caps_vision_input_model_index(client, hdr, upstream_port):
     assert "图像能力" in pres["agnes"]["note"] and "内联本端点" in pres["agnes"]["note"]
     assert "图像能力" in pres["sensenova"]["note"] and "edits 端点" in pres["sensenova"]["note"]
 
-    # 控制台页结构锚点：输入区控件 + 组写函数 + 透出说明
+    # 控制台页结构锚点：输入区控件 + 组写函数（R248/R249 后：vision 相关锚点已撤）
     from pathlib import Path
     page = (Path(__file__).resolve().parent.parent / "app" / "static" / "index.html").read_text("utf-8")
-    for tok in ("mc_style", "mc_fne", "mc_vision", "capsChanged", "model_image_caps",
-                "model_vision_input", "图像能力", "支持图片输入"):
-        assert tok in page, f"index.html 缺 R245 锚点: {tok}"
+    for tok in ("mc_style", "mc_fne", "capsChanged", "model_image_caps",
+                "图像能力", "R249"):
+        assert tok in page, f"index.html 缺 R245/R249 锚点: {tok}"
+    for tok in ("S.editVision", "mc_vision", "支持图片输入"):
+        assert tok not in page, f"index.html R248 后不应再有 vision 锚点: {tok}"
 
 
 # ---------------------------------------------------------------- v2.2.10 R246 image.html 描述符驱动（参考图区 + 参数面板 + edits 端点走线）
@@ -8856,13 +8861,13 @@ def test_r246_image_page_caps_driven(client):
         assert anchor in page, f"image.html R246 改坏了既有锚点: {anchor}"
 
 
-# ---------------------------------------------------------------- v2.2.10 R247 chat.html 附图（图→文描述，A 方案）
+# ---------------------------------------------------------------- v2.2.10 R247 chat.html 附图（图→文描述，A 方案；R248 定案修订：默认全支持）
 def test_r247_chat_page_attachments(client):
-    """v2.2.10 R247：/demo/chat 页附图（图→文描述）——A 方案落 chat.html（零依赖规格不变）：
-    - 📎 附图按钮仅 vision_input=true 模型显（modelMeta 驱动；控制台「支持图片输入」勾选）
+    """v2.2.10 R247 → R248：/demo/chat 页附图（图→文描述）——A 方案落 chat.html（零依赖规格不变）：
+    - 📎 附图按钮对所有 chat 模型默认显（R248 取消 vision_input 勾选；不再 JSON 配置）
     - 文件 → FileReader 内存 DataURI（0–3 张、10MB 预校验），不落服务器盘
     - user 消息 content 多模态块（image_url，OpenAI 格式）；无附图保持字符串形态（旧客户端不破）
-    - 附图保留在 turns（多轮上下文）；切模型/新会话清待附图；非 vision 模型发送守卫
+    - 附图保留在 turns（多轮上下文）；切模型/新会话清待附图
     - 载荷规格不扩顶层字段（请求体仍 model/messages/stream/stream_options——image 是 content 块）
     锚点全部落在 app/static/chat.html 页面源码。"""
     from pathlib import Path
@@ -8870,17 +8875,54 @@ def test_r247_chat_page_attachments(client):
     page = (root / "app" / "static" / "chat.html").read_text(encoding="utf-8")
     for anchor in (
             "v2.2.10 R247",                  # 页面来源标注
-            'id="attBtn"',                    # 📎 附图按钮（hidden 缺省，vision_input 模型显）
+            'id="attBtn"',                    # 📎 附图按钮（R248 起所有 chat 模型默认显）
             'id="attFile"',                   # 文件多选（image/*）
             'id="attRow"',                    # 待附图缩略行
-            "vision_input",                   # /v1/models 透出字段驱动显隐
             "image_url",                      # OpenAI 多模态 content 块
             "readAsDataURL",                 # 文件 → 内存 DataURI
             "ATT_MAX_BYTES",                  # 10MB 客户端预校验
-            "当前模型不支持图片输入",            # 非 vision 模型发送守卫
+            '$("attBtn").hidden = !$("modelSel").value;',   # R248：按钮显隐 = 有无选模型（不再 vision_input 驱动）
             "不落盘",                          # 不落服务器盘注释
     ):
-        assert anchor in page, f"chat.html 缺 R247 锚点: {anchor}"
+        assert anchor in page, f"chat.html 缺 R247/R248 锚点: {anchor}"
+    # R248：旧守卫已撤（非 vision 模型发送不再红字拦截，不支持图片输入由上游报错可见）
+    for anchor in ("当前模型不支持图片输入", ".vision_input"):
+        assert anchor not in page, f"chat.html R248 后不应再有 vision 守卫/字段: {anchor}"
     # 载荷规格不破：请求体顶层字段仍是 model/messages/stream/stream_options（R222 规格）
     assert 'JSON.stringify({ model, messages, stream: true, stream_options: { include_usage: true } })' in page, \
         "chat 请求体顶层载荷字段被 R247 扩了（image 只允许进 messages content 块）"
+
+
+# ---------------------------------------------------------------- v2.2.10 R248/R249 vision_input 开关取消 + 图像能力输入区重排
+def test_r248_vision_input_dropped_layout_regrid(client):
+    """v2.2.10 R248/R249：用户定案两点——
+    (1) R248 取消 model_vision_input 视觉输入勾选：chat demo 附图对所有 chat 模型默认支持，
+        不再 JSON 配置（registry/main 不再挂 vision_input 键；控制台保存自动清旧键；
+        图片仅请求体 DataURI 透传、服务器不落盘——无上传端点/写盘路径）；
+    (2) R249 图像能力输入区重排：栅格两列（行标签 64px + 控件区），控件在自身区域 flex 换行、
+        不跨列串排；参考图传法=内联本端点 时才显「字段名」输入框（mcStyleToggle）。
+    锚点全部落在 app 源码（registry.py / main.py / index.html / chat.html）。"""
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    reg = (root / "app" / "registry.py").read_text(encoding="utf-8")
+    main = (root / "app" / "main.py").read_text(encoding="utf-8")
+    for src, label in ((reg, "registry.py"), (main, "main.py")):
+        assert "vision_input" not in src, f"{label} R248 后不应再有 vision_input（键已取消）"
+    page = (root / "app" / "static" / "index.html").read_text(encoding="utf-8")
+    # R249 布局锚点：栅格两列 + 控件区 + 内联字段名条件显隐
+    for anchor in (
+            "grid-template-columns:64px 1fr",   # 行标签列宽
+            "mcctl", "mclab", "mcunit",         # 控件区/内嵌标签/单位 span
+            "mcStyleToggle",                    # 传法=内联时显字段名输入框
+            "mc_fieldwrap",                     # 字段名条件显隐包裹
+            "delete extra.model_vision_input",  # 保存清旧键
+            "功能与参考图", "尺寸与质量", "出图与输出",   # 三行标签
+    ):
+        assert anchor in page, f"index.html 缺 R249 锚点: {anchor}"
+    # R248 撤钩：vision 勾选/字段/说明 全部不留（文档性提及「R248 起取消」除外）
+    for anchor in ("mc_vision", "S.editVision", "mcapv", "支持图片输入"):
+        assert anchor not in page, f"index.html R248 后不应再有 vision 锚点: {anchor}"
+    chat = (root / "app" / "static" / "chat.html").read_text(encoding="utf-8")
+    assert "R248" in chat and '.vision_input' not in chat, "chat.html R248 修订未落地"
+    # 服务器不落盘：无图片上传端点/写盘路径（relay 路由面无 /upload，demo 图片仅请求体 DataURI）
+    assert "/upload" not in main and "upload" not in reg, "R248 后不应出现图片落盘路径"

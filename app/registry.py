@@ -1086,11 +1086,9 @@ class Registry:
                 kind = ((up.extra or {}).get("model_kind") or {}).get(m)
                 if kind:
                     item["model_kind"] = kind
-                caps = ((up.extra or {}).get("model_image_caps") or {}).get(m)   # v2.2.10 R245
+                caps = ((up.extra or {}).get("model_image_caps") or {}).get(m)   # v2.2.10 R245/R248
                 if isinstance(caps, dict) and caps:
                     item["image_caps"] = caps
-                if ((up.extra or {}).get("model_vision_input") or {}).get(m):
-                    item["vision_input"] = True
                 item["meta_sources"] = self.meta_source(up, m)   # v2.2.7 R226：meta 来源拆解
                 out.append(item)
             for alias, target in (up.model_map or {}).items():
@@ -1108,11 +1106,9 @@ class Registry:
                 kind = ((up.extra or {}).get("model_kind") or {}).get(target)
                 if kind:
                     item["model_kind"] = kind
-                caps = ((up.extra or {}).get("model_image_caps") or {}).get(target)   # v2.2.10 R245
+                caps = ((up.extra or {}).get("model_image_caps") or {}).get(target)   # v2.2.10 R245/R248
                 if isinstance(caps, dict) and caps:
                     item["image_caps"] = caps
-                if ((up.extra or {}).get("model_vision_input") or {}).get(target):
-                    item["vision_input"] = True
                 item["meta_sources"] = self.meta_source(up, alias, target)   # v2.2.7 R226
                 out.append(item)
         return out
