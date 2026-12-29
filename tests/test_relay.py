@@ -8854,3 +8854,33 @@ def test_r246_image_page_caps_driven(client):
     for anchor in ('id="modelGateSel"', 'id="modelSel"', 'id="btnStart"',
                    'model_kind === "image"', "b64_json"):
         assert anchor in page, f"image.html R246 改坏了既有锚点: {anchor}"
+
+
+# ---------------------------------------------------------------- v2.2.10 R247 chat.html 附图（图→文描述，A 方案）
+def test_r247_chat_page_attachments(client):
+    """v2.2.10 R247：/demo/chat 页附图（图→文描述）——A 方案落 chat.html（零依赖规格不变）：
+    - 📎 附图按钮仅 vision_input=true 模型显（modelMeta 驱动；控制台「支持图片输入」勾选）
+    - 文件 → FileReader 内存 DataURI（0–3 张、10MB 预校验），不落服务器盘
+    - user 消息 content 多模态块（image_url，OpenAI 格式）；无附图保持字符串形态（旧客户端不破）
+    - 附图保留在 turns（多轮上下文）；切模型/新会话清待附图；非 vision 模型发送守卫
+    - 载荷规格不扩顶层字段（请求体仍 model/messages/stream/stream_options——image 是 content 块）
+    锚点全部落在 app/static/chat.html 页面源码。"""
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    page = (root / "app" / "static" / "chat.html").read_text(encoding="utf-8")
+    for anchor in (
+            "v2.2.10 R247",                  # 页面来源标注
+            'id="attBtn"',                    # 📎 附图按钮（hidden 缺省，vision_input 模型显）
+            'id="attFile"',                   # 文件多选（image/*）
+            'id="attRow"',                    # 待附图缩略行
+            "vision_input",                   # /v1/models 透出字段驱动显隐
+            "image_url",                      # OpenAI 多模态 content 块
+            "readAsDataURL",                 # 文件 → 内存 DataURI
+            "ATT_MAX_BYTES",                  # 10MB 客户端预校验
+            "当前模型不支持图片输入",            # 非 vision 模型发送守卫
+            "不落盘",                          # 不落服务器盘注释
+    ):
+        assert anchor in page, f"chat.html 缺 R247 锚点: {anchor}"
+    # 载荷规格不破：请求体顶层字段仍是 model/messages/stream/stream_options（R222 规格）
+    assert 'JSON.stringify({ model, messages, stream: true, stream_options: { include_usage: true } })' in page, \
+        "chat 请求体顶层载荷字段被 R247 扩了（image 只允许进 messages content 块）"

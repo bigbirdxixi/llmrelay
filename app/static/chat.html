@@ -6,6 +6,11 @@
   零依赖：纯浏览器（fetch + ReadableStream + 内置轻量 Markdown 渲染），无 npm/无框架。
   起法：GET /demo/chat（base_path 下为 /llmrelay/demo/chat）；API 基址从本页地址自动推导。
   key 不进页面 URL（页面可分享不泄 key），存浏览器 localStorage，随 Authorization 头传。
+  v2.2.10 R247（附图·图→文描述，A 方案）：composer 加「📎 附图」——仅 vision_input=true 模型显按钮
+  （控制台「支持图片输入」勾选驱动，/v1/models 透出）；文件 → 浏览器内存 DataURI（0–3 张、10MB 预校验），
+  user 消息 content 加 image_url 块（messages 内容块格式，**不是新顶层载荷字段**——请求体仍固定
+  model/messages/stream/stream_options）；附图随请求一次性发出并保留在上下文 turns（多轮可追问）。
+  图片仅存在于请求体内存透传上游——**服务器不落盘**。
 -->
 <html lang="zh-CN">
 <head>
@@ -133,6 +138,19 @@
   #send{width:34px;height:34px;flex:none;border-radius:50%;border:0;background:var(--accent);color:#fff;
         font-size:17px;cursor:pointer;line-height:1}
   #send:hover{filter:brightness(1.12)}
+  /* v2.2.10 R247：附图（图→文描述）——📎 按钮 + 待附图缩略行（仅 vision_input=true 模型显按钮） */
+  #attBtn{width:34px;height:34px;flex:none;border-radius:50%;border:1px solid var(--border);
+          background:transparent;color:var(--muted);font-size:15px;cursor:pointer;line-height:1}
+  #attBtn:hover{color:var(--fg);border-color:var(--accent)}
+  #attBtn[hidden]{display:none}
+  .attrow{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 6px}
+  .attrow[hidden]{display:none}
+  .attthumb{position:relative;width:52px;height:52px;border-radius:8px;overflow:hidden;border:1px solid var(--border)}
+  .attthumb img{width:100%;height:100%;object-fit:cover;display:block}
+  .attthumb button{position:absolute;top:1px;right:1px;width:16px;height:16px;border:0;border-radius:4px;
+                   background:rgba(0,0,0,.6);color:#fff;font-size:10px;cursor:pointer;line-height:1;padding:0}
+  .msg .attimgs{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+  .msg .attimgs img{width:88px;height:88px;object-fit:cover;border-radius:8px;display:block}
   #send.stop{background:var(--warn)}
   #send:disabled{opacity:.35;cursor:not-allowed}
   .cfoot{text-align:center;color:var(--muted);font-size:11px;margin-top:8px}
@@ -208,7 +226,11 @@
         </div>
       </div>
       <div class="composerwrap">
+        <!-- v2.2.10 R247：待附图缩略行（文件 → 内存 DataURI，不落服务器盘；0–3 张） -->
+        <div class="attrow" id="attRow" hidden></div>
         <div class="composer">
+          <button id="attBtn" title="附图（图→文描述）：当前模型支持图片输入时可加 0–3 张" hidden>📎</button>
+          <input type="file" id="attFile" accept="image/*" multiple class="hidden">
           <textarea id="composer" rows="1" placeholder="输入消息…（Enter 发送 · Shift+Enter 换行）"></textarea>
           <button id="send" title="发送" disabled>↑</button>
         </div>
@@ -461,10 +483,27 @@
 
   // ---- 对话状态 ----
   let turns = [], ctrl = null, busy = false;
-  function addMsg(role, text){
+  function addMsg(role, text, attList){
     const d = document.createElement("div");
     d.className = "msg " + role;
-    if(role === "user") d.textContent = text;
+    if(role === "user"){
+      // v2.2.10 R247：附图缩略显在用户气泡（attList = 该轮发出的 DataURI，仅回显、不持久化）
+      if(attList && attList.length){
+        const w = document.createElement("div");
+        const imgs = document.createElement("div");
+        imgs.className = "attimgs";
+        attList.forEach(u => {
+          const im = document.createElement("img");
+          im.src = u; im.alt = "附图";
+          imgs.appendChild(im);
+        });
+        w.appendChild(imgs);
+        if(text) w.appendChild(document.createTextNode(text));
+        d.appendChild(w);
+      } else {
+        d.textContent = text;
+      }
+    }
     else{
       d.innerHTML = '<div class="mbody"></div><div class="meta"></div>';
     }
@@ -476,18 +515,58 @@
   function showEmpty(on){ $("empty").classList.toggle("hidden", !on); }
   function updateSend(){
     $("send").disabled = !($("modelSel").value && !busy);
+    // v2.2.10 R247：📎 按钮仅 vision_input=true 模型显（/v1/models 透出的描述符，控制台「支持图片输入」勾选驱动）
+    $("attBtn").hidden = !(modelMeta[$("modelSel").value] || {}).vision_input;
+  }
+
+  // ---- v2.2.10 R247：附图（图→文描述，A 方案）——文件 → FileReader 内存 DataURI（不落服务器盘）；
+  //      0–3 张、单张 10MB 预校验；image_url 块进 messages content（非新顶层载荷字段）；随请求一次性发出
+  //      并保留在 turns（多轮上下文可追问） ----
+  let atts = [];
+  const ATT_MAX = 3, ATT_MAX_BYTES = 10 * 1024 * 1024;
+  function renderAtts(){
+    $("attRow").hidden = !atts.length;
+    $("attRow").innerHTML = atts.map((u, i) =>
+      '<div class="attthumb"><img src="' + escH(u) + '" alt="附图 ' + (i + 1) + '">' +
+      '<button data-i="' + i + '" title="移除">×</button></div>').join("");
+  }
+  function addAttFile(f){
+    if(!f) return;
+    if(f.size > ATT_MAX_BYTES){ hint("附图 " + f.name + " 超过 10MB，请压缩后再加", true); return; }
+    const rd = new FileReader();
+    rd.onload = () => {
+      if(atts.length >= ATT_MAX){ hint("至多 " + ATT_MAX + " 张附图（" + f.name + " 未加）", true); return; }
+      atts.push(String(rd.result));
+      renderAtts();
+    };
+    rd.readAsDataURL(f);
   }
 
   async function sendMsg(text){
     if(busy) return;
     text = (text != null ? text : $("composer").value).trim();
-    if(!text) return;
+    if(!text && !atts.length) return;
     const model = $("modelSel").value;
     if(!model){ hint("请先选模型（右上角下拉，填 key 后自动拉取）", true); return; }
     localStorage.setItem(LS.model, model);
 
-    turns.push({ role: "user", content: text });
-    addMsg("user", text);
+    // v2.2.10 R247：守卫——待附图存在但当前模型未标 vision_input（如切模型后残留）→ 拦截并红字
+    if(atts.length && !(modelMeta[model] || {}).vision_input){
+      hint("当前模型不支持图片输入（控制台平台页该模型「支持图片输入」勾选后才可用）——已阻止发送", true);
+      return;
+    }
+    // v2.2.10 R247：有附图 → user content 变多模态块（text + image_url[]，OpenAI 内容块格式，
+    // relay 对 messages 纯透传——图仅请求体内存 DataURI，服务器不落盘）；无附图保持旧字符串形态
+    const attsNow = atts.slice();
+    let userContent = text;
+    if(attsNow.length){
+      userContent = attsNow.map(u => ({ type: "image_url", image_url: { url: u } }));
+      if(text) userContent.unshift({ type: "text", text });
+    }
+    turns.push({ role: "user", content: userContent });
+    addMsg("user", text, attsNow);
+    atts = [];
+    renderAtts();
     $("composer").value = ""; autosize();
     showEmpty(false);
 
@@ -563,6 +642,7 @@
     $("msgs").innerHTML = "";
     showEmpty(true);
     hint("", false);
+    atts = []; renderAtts();   // v2.2.10 R247：新会话清待附图
   }
 
   // ---- 事件绑定 ----
@@ -582,9 +662,22 @@
     if(!v) return;
     localStorage.setItem(LS.model, v);
     $("modelGateSel").value = v;        // 回填 gate 卡片下拉（再回 gate 时保持一致）
+    atts = []; renderAtts();            // v2.2.10 R247：切模型清待附图（新模型 vision_input 可能不支持）
     if(turns.length) newSession();      // 切模型即新会话
     renderMeta();
     updateSend();
+  });
+  // v2.2.10 R247：📎 附图事件（文件多选 → 内存 DataURI；缩略行可删）
+  $("attBtn").addEventListener("click", () => $("attFile").click());
+  $("attFile").addEventListener("change", e => {
+    [...e.target.files].forEach(f => addAttFile(f));
+    e.target.value = "";
+  });
+  $("attRow").addEventListener("click", e => {
+    const b = e.target.closest("button[data-i]");
+    if(!b) return;
+    atts.splice(Number(b.dataset.i), 1);
+    renderAtts();
   });
   $("sugs").addEventListener("click", e => {
     const b = e.target.closest("button[data-s]");

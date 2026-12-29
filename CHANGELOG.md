@@ -21,6 +21,11 @@
 - **参数面板按描述符渲染**：尺寸可选值（`caps.size.values`——档位 1K/2K/… 或精确 WxH；未配置 = R243 默认 6 项）、比例（`caps.size.ratios`，字段名 `size.ratio_field` 缺省 `aspect_ratio`）、质量（`caps.quality` 逗号分隔）、出图张数（`n_max`；=1 时隐藏控件且不发 `n`——智谱无 n 参数）、附加参数 `params`（watermark/seed/negative_prompt 勾选才显控件、留空不发）；**留空项一律不进请求体**（最少字段防 400 体例保留）。
 - 结果区 b64 产物加「下载」按钮（data URI 直下）；切模型即重渲面板（`applyCaps`）。回归 `test_r246_image_page_caps_driven`（20 个页面锚点 + R243 既有锚点不破坏断言）
 
+**R247 chat.html 附图（图→文描述，A 方案定案：chat 页加「📎 附图」，图片不落服务器盘）**：动机 = 租户已接 VLM（如智谱 glm-4.6v-flash，R243 期实测 `/v1/chat/completions` 传 `image_url` DataURI 可描述图片；relay 对 messages 纯透传零干预），demo 缺图→文展现面。改动全在 `app/static/chat.html`（零依赖规格不变）：
+- **📎 附图按钮**（composer 左端）：仅当前模型 `/v1/models` 透出 `vision_input === true`（R245 `extra.model_vision_input`，控制台「支持图片输入」勾选驱动）时显按钮；文件多选 → FileReader **内存** DataURI（0–3 张、单张 10MB 客户端预校验）；待附图缩略行可删；切模型/新会话清空；非 vision 模型携带待附图发送 → 红字守卫拦截（不烧上游）。
+- **载荷规格**：有附图时 user 消息 content 变多模态块（`[{type:"text"},{type:"image_url",image_url:{url:dataURI}}…]` OpenAI 内容块格式），**请求体顶层字段仍固定 model/messages/stream/stream_options**（image 是 content 块不是新能力字段——demo 载荷规格不破）；无附图保持字符串 content（旧客户端形态不破）；附图随该轮请求一次性发出并保留在 `turns`（多轮可追问「图里那个 X 是什么」）。
+- 用户气泡内附图缩略回显（仅回显，不持久化）；**服务器不落盘**（无上传端点、relay 无图片写盘路径）。回归 `test_r247_chat_page_attachments`（10 个页面锚点 + 载荷顶层字段不扩展断言）
+
 ## [2.2.9] - 2026-12-29
 
 ### 概览页 / 用量统计页数据展示优化（R230–R241）
