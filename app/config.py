@@ -149,7 +149,7 @@ CORS_ORIGINS = [o.strip() for o in os.getenv("RELAY_CORS_ORIGINS", "*").split(",
 # 单环境变量 RELAY_DEMO（生产经 docker-compose/.env 注入）：逗号分隔的 demo 页名子集，
 # 可选 live / chat / image / video，可设一个或多个，如 RELAY_DEMO=live,chat。
 # 未设或空 = 全部 demo 页关闭（GET /demo/<name> → 404、控制台入口隐藏）。
-# 未知名忽略（启动日志告警）；image/video 为预留位，页面未发布前开了也是 404「未发布」。
+# 未知名忽略（启动日志告警）；video 为预留位，页面未发布前开了也是 404「未发布」（image 已于 v2.2.10 落地）。
 DEMO_ALL_NAMES = ("live", "chat", "image", "video")
 
 
@@ -172,12 +172,12 @@ DEMO_ENABLED: set = parse_demo_env(os.getenv("RELAY_DEMO", ""))
 
 # Demo 页注册表（v2.2.6 R222，R223 从 main.py 挪到 config：纯静态元数据，
 # live/main/tests 都要用（live WS 租户门禁需知「已发布」判定），避免环引）。
-# name -> (页面文件, 显示名)；image/video 为预留位（页面未发布，文件 None）——
-# .env 开关已就位，后续版本落页面后把 None 改成文件名即可。
+# name -> (页面文件, 显示名)；video 为预留位（页面未发布，文件 None）——
+# .env 开关已就位，后续版本落页面后把 None 改成文件名即可（image 已于 v2.2.10 R243 落地）。
 DEMO_PAGES: dict[str, tuple] = {
     "live": ("live.html", "Live 语音"),
     "chat": ("chat.html", "Chat 对话"),
-    "image": (None, "Image 图像"),
+    "image": ("image.html", "Image 图像"),
     "video": (None, "Video 视频"),
 }
 

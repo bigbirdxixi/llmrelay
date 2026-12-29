@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<!--
+  llmrelay Image 参考客户端（v2.2.10 R243）
+  官方交付的 /v1/images 参考客户端：选模型 + 提示词 + 参数 → 出图。
+  模型从本租户 /v1/models 自动拉取（仅 image 型：model_kind === "image"，与 R220 同源）。
+  零依赖：纯浏览器（fetch + DOM），无 npm/无框架。
+  起法：GET /demo/image（base_path 下为 /llmrelay/demo/image）；API 基址从本页地址自动推导。
+  key 不进页面 URL（页面可分享不泄 key），存浏览器 localStorage，随 Authorization 头传。
+  产物形态兼容：上游回 data[].url（直链，带有效期）或 data[].b64_json（base64 内联），页面自动识别。
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>llmrelay · Image</title>
+<style>
+  :root{
+    --bg:#0f1115; --panel:#181c24; --panel2:#0d1016; --border:#2a3040;
+    --fg:#e6e9f0; --muted:#8b93a7; --accent:#4f8cff;
+    --ok:#3ddc84; --warn:#ffb454; --err:#ff5c7a;
+    --mono:"Cascadia Code","JetBrains Mono",Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0;background:var(--bg);color:var(--fg);
+       font-family:"Segoe UI",system-ui,-apple-system,sans-serif}
+  button{font-family:inherit}
+
+  /* ---------- ① key 门（未进入画布） ---------- */
+  #gate{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:20px;overflow:auto}
+  .gcard{position:relative;width:440px;max-width:100%;background:var(--panel);border:1px solid var(--border);
+         border-radius:16px;padding:26px 24px 22px;box-shadow:0 18px 60px rgba(0,0,0,.5)}
+  .gbrand{font-size:20px;font-weight:700;letter-spacing:.2px}
+  .gbrand span{color:var(--accent)}
+  .gsub{color:var(--muted);font-size:12.5px;margin:6px 0 18px;line-height:1.6}
+  .gcard label,.sheet label{display:block;font-size:12px;color:var(--muted);margin:12px 0 5px}
+  .gcard input[type=password],.gcard select,.sheet input,.sheet textarea{
+    width:100%;background:var(--panel2);color:var(--fg);border:1px solid var(--border);border-radius:9px;
+    padding:10px 12px;font-size:13.5px;font-family:var(--mono);outline:none}
+  .gcard select,.sheet select{font-family:inherit}
+  .gcard input:focus,.gcard select:focus,.sheet input:focus,.sheet textarea:focus{border-color:var(--accent)}
+  .ghint{font-size:12px;color:var(--muted);margin-top:6px;min-height:15px;line-height:1.5}
+  .ghint.err{color:var(--err)}
+  .ghint.ok{color:var(--ok)}
+  #btnStart{width:100%;margin-top:16px;background:var(--accent);color:#fff;border:0;border-radius:9px;
+            padding:11px;font-size:14px;font-weight:600;cursor:pointer}
+  #btnStart:hover{filter:brightness(1.1)}
+  #btnStart:disabled{opacity:.4;cursor:not-allowed}
+  .gfoot{display:flex;align-items:center;justify-content:space-between;margin-top:14px;font-size:11.5px;color:var(--muted)}
+  .gfoot b{color:var(--fg);font-weight:600;font-family:var(--mono);margin-left:6px}
+  .gearbtn{position:absolute;top:14px;right:14px;width:30px;height:30px;border-radius:8px;border:1px solid var(--border);
+           background:transparent;color:var(--muted);font-size:15px;cursor:pointer}
+  .gearbtn:hover{color:var(--fg);border-color:var(--accent)}
+
+  /* ---------- ② 出图主界面 ---------- */
+  #studio[hidden]{display:none}
+  #studio{display:flex;flex-direction:column;height:100vh;height:100dvh}
+  .topbar{display:flex;align-items:center;justify-content:space-between;gap:10px;height:50px;padding:0 14px;
+          border-bottom:1px solid var(--border);background:var(--panel);flex:none}
+  .tb-l{display:flex;align-items:center;gap:10px;min-width:0}
+  .tb-brand{font-weight:700;font-size:14px;letter-spacing:.2px}
+  .tb-brand span{color:var(--accent)}
+  #modelSel{max-width:340px;min-width:140px;background:var(--panel2);color:var(--fg);border:1px solid var(--border);
+            border-radius:8px;padding:5px 8px;font-size:12.5px;outline:none}
+  #modelSel:focus{border-color:var(--accent)}
+  .tb-r{display:flex;gap:6px;flex:none}
+  .tbtn{background:transparent;border:1px solid var(--border);color:var(--muted);border-radius:8px;
+        padding:5px 11px;font-size:12.5px;cursor:pointer}
+  .tbtn:hover{color:var(--fg);border-color:var(--accent)}
+  .tbtn.icon{width:30px;padding:5px 0;text-align:center}
+  .work{flex:1;overflow-y:auto}
+  .col{max-width:760px;margin:0 auto;padding:26px 16px 14px}
+
+  /* 提示词 + 参数行 + 生成键 */
+  .promptbox{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:12px 14px}
+  #prompt{width:100%;background:transparent;border:0;outline:0;resize:none;color:var(--fg);
+          font-size:14px;line-height:1.6;min-height:54px;font-family:inherit}
+  .params{display:flex;align-items:center;gap:14px;margin-top:12px;flex-wrap:wrap}
+  .pfield{display:flex;align-items:center;gap:7px}
+  .pfield label{font-size:12px;color:var(--muted);margin:0}
+  .pfield select,.pfield input{background:var(--panel2);color:var(--fg);border:1px solid var(--border);
+                               border-radius:8px;padding:6px 9px;font-size:12.5px;outline:none;font-family:var(--mono)}
+  .pfield input{width:52px}
+  .pfield select:focus,.pfield input:focus{border-color:var(--accent)}
+  #btnGen{margin-left:auto;background:var(--accent);color:#fff;border:0;border-radius:9px;
+          padding:9px 18px;font-size:13.5px;font-weight:600;cursor:pointer}
+  #btnGen:hover{filter:brightness(1.1)}
+  #btnGen:disabled{opacity:.4;cursor:not-allowed}
+  #btnGen.stop{background:var(--warn)}
+  .genfoot{text-align:center;color:var(--muted);font-size:11px;margin-top:10px}
+
+  /* 空状态 + 建议气泡 */
+  #empty{margin:4vh 0 30px;text-align:center}
+  #empty .greet{font-size:22px;font-weight:700}
+  #empty .gsub2{color:var(--muted);font-size:13px;margin:8px 0 18px}
+  .chips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+  .chips button{background:var(--panel);border:1px solid var(--border);color:var(--fg);border-radius:999px;
+                padding:8px 15px;font-size:13px;cursor:pointer}
+  .chips button:hover{border-color:var(--accent);color:var(--accent)}
+
+  /* 结果区 */
+  #resultsWrap[hidden]{display:none}
+  .reshead{font-size:12px;color:var(--muted);margin:18px 0 10px;font-family:var(--mono);
+           white-space:pre-wrap;word-break:break-word}
+  .reshead .gen-err{color:var(--err)}
+  #results{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
+  #results:empty{display:none}
+  .rcard{margin:0;background:var(--panel);border:1px solid var(--border);border-radius:12px;overflow:hidden}
+  .rcard img{display:block;width:100%;height:auto;background:var(--panel2)}
+  .rmeta{display:flex;align-items:center;gap:8px;padding:8px 10px;font-size:11.5px;color:var(--muted);
+         font-family:var(--mono)}
+  .rmeta .rdl{margin-left:auto;color:var(--accent);text-decoration:none;flex:none}
+  .rmeta .rdl:hover{text-decoration:underline}
+  .rnone{grid-column:1/-1;font-size:12.5px;color:var(--warn);padding:6px 2px}
+
+  /* ---------- 设置弹窗 ---------- */
+  #modal{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;z-index:50}
+  .sheet{width:440px;max-width:calc(100vw - 32px);max-height:86vh;overflow:auto;background:var(--panel);
+         border:1px solid var(--border);border-radius:14px;padding:18px}
+  .mhead{display:flex;justify-content:space-between;align-items:center;font-size:15px;margin-bottom:4px}
+  .mhead button{background:transparent;border:0;color:var(--muted);font-size:15px;cursor:pointer}
+  .mrow{display:flex;align-items:center;gap:10px;margin-top:14px}
+  .mrow button{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:8px 14px;font-size:13px;cursor:pointer}
+  .mrow button:hover{filter:brightness(1.1)}
+  .mhint{font-size:12px;color:var(--ok)}
+  .trouble{margin-top:16px;border-top:1px solid var(--border);padding-top:10px}
+  .trouble summary{cursor:pointer;color:var(--muted);font-size:12.5px}
+  .trouble ul{margin:8px 0 0;padding-left:18px;font-size:12.5px;color:var(--muted);line-height:1.7}
+  .trouble b{color:var(--fg)}
+  .hidden{display:none !important}
+</style>
+</head>
+<body>
+
+<!-- ① key 门：出图前先拿下游 key（key 只存浏览器 localStorage，不进 URL） -->
+<div id="gate">
+  <div class="gcard">
+    <button class="gearbtn" id="btnGearG" title="设置">⚙</button>
+    <div class="gbrand">llmrelay <span>· Image</span></div>
+    <div class="gsub">文生图 · OpenAI 兼容 /v1/images（按用量计费）· 模型从本租户接入的图像模型（model_kind=图像）中自动拉取</div>
+    <label>下游 API Key</label>
+    <input type="password" id="key" autocomplete="off" placeholder="控制台 → 设置 → 我的 API Key">
+    <div class="ghint" id="keyHint"></div>
+    <label>模型（贴 key 后自动拉取本租户的图像模型）</label>
+    <select id="modelGateSel"><option value="">— 填 key 后自动拉取 —</option></select>
+    <div class="gfoot"><span>API 基址：<b id="baseEcho">按本页地址自动推导</b></span></div>
+    <button id="btnStart" disabled>开始出图</button>
+  </div>
+</div>
+
+<!-- ② 出图主界面 -->
+<div id="studio" hidden>
+  <div class="topbar">
+    <div class="tb-l">
+      <span class="tb-brand">llmrelay <span>· Image</span></span>
+      <select id="modelSel" title="切换模型（重新生成即按新模型）"><option value="">— 选择模型 —</option></select>
+    </div>
+    <div class="tb-r">
+      <button class="tbtn icon" id="btnGear" title="设置">⚙</button>
+    </div>
+  </div>
+  <div class="work">
+    <div class="col">
+      <div id="empty">
+        <div class="greet">生成你的第一张图</div>
+        <div class="gsub2">写下提示词，选个模型，点「生成图片」（Ctrl/⌘+Enter 同效）</div>
+        <div class="chips" id="sugs">
+          <button data-s="一杯咖啡放在木桌上，清晨的柔光，写实摄影">一杯咖啡，晨光写实</button>
+          <button data-s="竹林里的红熊猫，扁平插画风格">红熊猫插画</button>
+          <button data-s="极简海报：黑猫，白色背景，包豪斯风格">包豪斯黑猫海报</button>
+        </div>
+      </div>
+      <div class="promptbox">
+        <textarea id="prompt" rows="3" placeholder="描述你想生成的画面（支持中英文）"></textarea>
+        <div class="params">
+          <div class="pfield"><label for="sizeSel">尺寸</label>
+            <select id="sizeSel">
+              <option value="">默认（上游默认）</option>
+              <option>1024x1024</option>
+              <option>1024x1536</option>
+              <option>1536x1024</option>
+              <option>768x1152</option>
+              <option>1152x768</option>
+              <option>1328x1328</option>
+            </select>
+          </div>
+          <div class="pfield"><label for="nSel">张数</label>
+            <input id="nSel" type="number" min="1" max="4" value="1" title="生成张数（1–4）">
+          </div>
+          <button id="btnGen" disabled>生成图片</button>
+        </div>
+      </div>
+      <div id="resultsWrap" hidden>
+        <div class="reshead" id="resHead"></div>
+        <div id="results"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 设置弹窗：换 key / 排错（API 基址恒自动推导，无手填项） -->
+<div id="modal" class="hidden">
+  <div class="sheet">
+    <div class="mhead"><b>设置</b><button id="btnClose">✕</button></div>
+    <label>下游 API Key</label>
+    <input type="password" id="keySet" autocomplete="off" placeholder="更换 key">
+    <div class="mrow"><button id="btnApply">刷新模型并应用</button><span class="mhint hidden" id="applyHint">已应用</span></div>
+    <div class="gfoot" style="margin-top:10px"><span>API 基址：<b id="baseEcho2">按本页地址自动推导</b></span></div>
+    <details class="trouble">
+      <summary>排错</summary>
+      <ul>
+        <li><b>401</b> = key 无效或无权限</li>
+        <li><b>404</b> = 该租户没有此模型；模型类型不是「图像」也会指路到正确端点（chat 模型请改用 /demo/chat）</li>
+        <li><b>400</b> = 参数不被该上游支持（尺寸/张数）或模型类型不匹配</li>
+        <li><b>5xx / 超时</b> = 上游平台不通（检查该平台代理出口与 key 池健康）</li>
+        <li>产物形态：上游可能回<b>图片直链</b>（data[].url，带有效期，尽快保存）或 <b>base64 内联</b>（data[].b64_json，页面直接渲染）</li>
+      </ul>
+    </details>
+  </div>
+</div>
+
+<script>
+(() => {
+  "use strict";
+  /* v2.2.10 R243：Image 参考客户端（/v1/images 文生图）。与 chat/live 同家族规格：
+     key 门 + 贴 key 即选模型（仅 model_kind=image）+ 租户门禁 /v1/demo-access + ⚙ 弹窗收配置；
+     零依赖；结果区兼容 url / b64_json 两种产物形态。 */
+  const $ = id => document.getElementById(id);
+  const LS = { key: "imgkey", model: "imgmodel" };
+
+  // API 基址只从本页地址推导（本页恒由 relay 在 /demo/image serve，URL 自带 base_path，推导恒正确）
+  function apiBase(){
+    const prefix = location.pathname.replace(/\/demo\/image\/?$/, "/");
+    return location.origin + prefix + "v1";
+  }
+  function keyNow(){ return ($("keySet").value || $("key").value).trim(); }
+  function syncKeyInputs(v){ $("key").value = v; $("keySet").value = v; }
+  function echoBase(){
+    $("baseEcho").textContent = apiBase();
+    $("baseEcho2").textContent = apiBase();
+  }
+  function escH(s){ return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+
+  // ---- 模型列表（image 型：model_kind === "image"，与 R220 model_kind 同源） ----
+  let models = [];
+  function fillModelSelects(state){
+    const want = new URLSearchParams(location.search).get("model") ||
+                 localStorage.getItem(LS.model) || models[0] || "";
+    const val = state === "ok" ? (models.includes(want) ? want : (models[0] || "")) : "";
+    let opts;
+    if(state === "fail") opts = '<option value="">— 拉取失败 —</option>';
+    else if(state === "empty") opts = '<option value="">— 未填 key —</option>';
+    else if(state === "off") opts = '<option value="">— 该租户未开启 demo —</option>';
+    else opts = '<option value="">— 选择模型 —</option>' +
+      models.map(id => `<option${id === val ? " selected" : ""}>${escH(id)}</option>`).join("");
+    ["modelSel", "modelGateSel"].forEach(id => { const s = $(id); s.innerHTML = opts; s.value = val; });
+    updateStart();
+  }
+  async function refreshModels(){
+    const key = keyNow();
+    if(!key){ models = []; fillModelSelects("empty"); return; }
+    ["modelSel", "modelGateSel"].forEach(id => $(id).innerHTML = '<option value="">拉取中…</option>');
+    try{
+      const r = await fetch(apiBase() + "/models", { headers: { "Authorization": "Bea" + "rer " + key } });
+      if(!r.ok){
+        models = []; fillModelSelects("fail");
+        hint(r.status === 401 ? "key 无效或无权限（401）" : "模型列表拉取失败（HTTP " + r.status + "，检查 key 或网络）", true);
+        return;
+      }
+      const j = await r.json();
+      const seen = new Set();
+      models = (j.data || [])
+        .filter(m => m.model_kind === "image")
+        .map(m => m.id)
+        .filter(id => !seen.has(id) && seen.add(id));
+      fillModelSelects("ok");
+      if(!models.length) hint("该租户暂无图像模型（在控制台平台页接入图像模型，或在模型「类型」列选「图像」）", true);
+      else hint(models.length + " 个图像模型就绪", false);
+      updateGen();
+    }catch(e){
+      models = []; fillModelSelects("fail");
+      hint("模型列表拉取失败：" + e.message + "（CORS/网络）", true);
+    }
+  }
+  // ---- v2.2.6 R223 体例：demo 页租户门禁——贴 key 先查 /v1/demo-access，放行才拉模型 ----
+  let demoOk = false;
+  async function checkDemoAccess(){
+    demoOk = false;
+    const key = keyNow();
+    if(!key) return;
+    try{
+      const r = await fetch(apiBase() + "/demo-access", { headers: { "Authorization": "Bea" + "rer " + key } });
+      if(!r.ok){
+        models = []; fillModelSelects("fail");
+        hint(r.status === 401 ? "key 无效或无权限（401）" : "demo 门禁拉取失败（HTTP " + r.status + "）", true);
+        return;
+      }
+      demoOk = ((await r.json()).allowed || []).includes("image");
+      if(!demoOk){
+        models = []; fillModelSelects("off");
+        hint("该 key 所属租户未开启 Image demo 页（账号所有者可在控制台「设置 → Demo 页」勾选开启；"
+             + "且 relay 管理员全局开关 RELAY_DEMO 需含 image 才生效）", true);
+      }
+    }catch(e){
+      hint("demo 门禁拉取失败：" + e.message, true);
+    }
+  }
+  async function keyPipeline(){
+    await checkDemoAccess();
+    if(demoOk) await refreshModels();
+    updateStart();
+  }
+  function updateStart(){ $("btnStart").disabled = !$("modelGateSel").value; }
+  function updateGen(){ $("btnGen").disabled = !($("modelSel").value && !busy); }
+  function hint(msg, isErr){
+    const h = $("keyHint");
+    h.textContent = msg || "";
+    h.className = "ghint" + (isErr ? " err" : " ok");
+  }
+
+  // ---- 出图 ----
+  let busy = false, ctrl = null;
+  function renderImages(items, dt, promptText){
+    $("empty").classList.add("hidden");
+    $("resultsWrap").hidden = false;
+    $("resHead").textContent = promptText;
+    const grid = $("results");
+    grid.innerHTML = "";
+    if(!Array.isArray(items) || !items.length){
+      grid.innerHTML = '<div class="rnone">上游 200 但无 data[] 图片数据（响应形态异常，看排错表）</div>';
+      return;
+    }
+    items.forEach((it, i) => {
+      const fig = document.createElement("figure");
+      fig.className = "rcard";
+      const img = document.createElement("img");
+      const meta = document.createElement("figcaption");
+      meta.className = "rmeta";
+      let src = "", fmt = "url", kb = "—";
+      if(it.url){ src = it.url; }
+      else if(it.b64_json && String(it.b64_json).length){
+        src = "data:image/png;base64," + it.b64_json; fmt = "b64";
+        kb = Math.max(1, Math.round(it.b64_json.length * 3 / 4 / 1024)) + "KB";
+      }
+      img.alt = "img " + (i + 1);
+      if(src){
+        img.src = src;
+        img.onerror = () => {
+          // b64 内联：上游实为 jpeg 等其它格式时换 mime 重试一次
+          if(fmt === "b64"){
+            img.src = "data:image/jpeg;base64," + it.b64_json;
+            img.onerror = null;
+          }
+        };
+      }else{
+        fig.innerHTML = "";
+        fig.innerHTML = '<figcaption class="rnone" style="display:block;padding:10px">第 ' + (i + 1) +
+          " 项无 url/b64_json 字段（" + escH(Object.keys(it).join("、") || "空对象") + "）</figcaption>";
+        grid.appendChild(fig);
+        return;
+      }
+      if(fmt === "url") kb = "直链";
+      meta.innerHTML = escH(dt + "s · " + fmt + (kb !== "—" ? " · " + escH(kb) : "")) +
+        (it.url ? '<a class="rdl" href="' + escH(it.url) + '" target="_blank" rel="noopener">原图 ↗</a>' : "");
+      fig.appendChild(img);
+      fig.appendChild(meta);
+      grid.appendChild(fig);
+    });
+  }
+  async function generate(){
+    if(busy){ if(ctrl) ctrl.abort(); return; }
+    const model = $("modelSel").value;
+    if(!model){ hint("请先选模型（顶栏下拉，填 key 后自动拉取）", true); return; }
+    localStorage.setItem(LS.model, model);
+    const prompt = $("prompt").value.trim();
+    if(!prompt) return;
+    const body = { model, prompt };
+    const size = $("sizeSel").value;
+    if(size) body.size = size;
+    const n = Math.min(4, Math.max(1, Number($("nSel").value) || 1));
+    if(n > 1) body.n = n;
+
+    busy = true;
+    const btn = $("btnGen");
+    btn.textContent = "生成中…"; btn.classList.add("stop"); btn.title = "点击取消"; updateGen();
+    ctrl = new AbortController();
+    const t0 = Date.now();
+    try{
+      const res = await fetch(apiBase() + "/images", {
+        method: "POST", signal: ctrl.signal,
+        headers: { "Content-Type": "application/json", "Authorization": "Bea" + "rer " + keyNow() },
+        body: JSON.stringify(body),
+      });
+      const dt = ((Date.now() - t0) / 1000).toFixed(1);
+      if(!res.ok){
+        let msg = "HTTP " + res.status;
+        try{
+          const j = await res.json();
+          msg += " · " + ((j.error && (j.error.message || j.error.code)) || JSON.stringify(j));
+        }catch(e){}
+        $("empty").classList.add("hidden");
+        $("resultsWrap").hidden = false;
+        $("resHead").innerHTML = '<span class="gen-err">' + escH("失败 " + msg) + '</span>';
+        $("results").innerHTML = "";
+        return;
+      }
+      const j = await res.json();
+      renderImages(j.data, dt, prompt);
+    }catch(e){
+      if(e.name === "AbortError"){
+        $("resHead").innerHTML = '<span class="gen-err">已取消</span>';
+        $("results").innerHTML = "";
+      }else{
+        $("empty").classList.add("hidden");
+        $("resultsWrap").hidden = false;
+        $("resHead").innerHTML = '<span class="gen-err">' + escH("网络异常：" + (e.message || e)) + '</span>';
+        $("results").innerHTML = "";
+      }
+    }finally{
+      busy = false; ctrl = null;
+      btn.textContent = "生成图片"; btn.classList.remove("stop"); btn.title = "";
+      updateGen();
+    }
+  }
+
+  // ---- 事件绑定 ----
+  $("prompt").addEventListener("keydown", e => {
+    if(e.key === "Enter" && (e.ctrlKey || e.metaKey)){ e.preventDefault(); generate(); }
+  });
+  $("btnGen").addEventListener("click", generate);
+  $("sugs").addEventListener("click", e => {
+    const b = e.target.closest("button[data-s]");
+    if(!b) return;
+    $("prompt").value = b.dataset.s;
+    generate();
+  });
+  $("modelSel").addEventListener("change", () => {
+    const v = $("modelSel").value;
+    if(!v) return;
+    localStorage.setItem(LS.model, v);
+    $("modelGateSel").value = v;          // 回填 gate 卡片下拉
+    updateGen();
+  });
+  // 设置弹窗
+  function openModal(){ syncKeyInputs(keyNow()); $("modal").classList.remove("hidden"); }
+  $("btnGear").addEventListener("click", openModal);
+  $("btnGearG").addEventListener("click", openModal);
+  $("btnClose").addEventListener("click", () => $("modal").classList.add("hidden"));
+  $("modal").addEventListener("click", e => { if(e.target.id === "modal") $("modal").classList.add("hidden"); });
+  $("btnApply").addEventListener("click", async () => {
+    syncKeyInputs(keyNow());
+    if(keyNow()) localStorage.setItem(LS.key, keyNow());
+    echoBase();
+    $("applyHint").classList.remove("hidden");
+    setTimeout(() => $("applyHint").classList.add("hidden"), 1600);
+    await keyPipeline();
+    if(!$("modal").classList.contains("hidden")) $("modal").classList.add("hidden");
+  });
+  // key 输入变化 → 清提示 + 防抖过门禁拉模型（贴 key 后 500ms 自动填充两个下拉）
+  let fetchT = null;
+  function scheduleKeyFetch(){
+    clearTimeout(fetchT);
+    fetchT = setTimeout(() => { if(keyNow()) keyPipeline(); }, 500);
+  }
+  ["key", "keySet"].forEach(id => $(id).addEventListener("input", () => { hint("", false); scheduleKeyFetch(); }));
+
+  function enterStudio(){
+    localStorage.setItem(LS.model, $("modelGateSel").value);
+    $("modelSel").value = $("modelGateSel").value;
+    $("gate").classList.add("hidden");
+    $("studio").hidden = false;
+    updateGen();
+    $("prompt").focus();
+  }
+
+  // ---- 启动：localStorage 有 key → 过门禁拉模型并直接进画布（?model= 预选） ----
+  (function boot(){
+    syncKeyInputs(localStorage.getItem(LS.key) || "");
+    echoBase();
+    updateGen();
+    $("btnStart").addEventListener("click", async () => {
+      const key = keyNow();
+      if(!key){ hint("请先填下游 API Key", true); return; }
+      localStorage.setItem(LS.key, key);
+      if(!$("modelGateSel").value) await keyPipeline();   // 尚未拉取/空 → 过门禁现场拉
+      if(!$("modelGateSel").value){ hint("未取到图像模型（见上方提示）", true); return; }
+      enterStudio();
+    });
+    if(keyNow()){
+      keyPipeline().then(() => {
+        if($("modelGateSel").value) enterStudio();        // 老用户：直接进画布
+        else updateStart();                               // 未放行/拉取失败/无模型 → 停在 key 门看提示
+      });
+    }
+  })();
+})();
+</script>
+</body>
+</html>

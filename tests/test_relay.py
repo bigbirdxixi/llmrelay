@@ -7632,8 +7632,9 @@ def test_r221_ws_prefix_base_path(client, hdr):
 # ---------------------------------------------------------------- R222 demo 页开关 RELAY_DEMO + 控制台入口 + chat 参考客户端（v2.2.6）
 def test_r222_demo_switch():
     """v2.2.6 R222：单环境变量 RELAY_DEMO 控制 demo 参考客户端页开关——逗号分隔子集
-    live,chat,image,video，缺省/空 = 全关；未知名忽略（启动日志告警）；image/video 为
-    预留位（页面未发布，开了也是 404「未发布」）。parse_demo_env 纯函数 + 模块缺省态。"""
+    live,chat,image,video，缺省/空 = 全关；未知名忽略（启动日志告警）；video 为
+    预留位（页面未发布，开了也是 404「未发布」；image 已于 v2.2.10 R243 落地）。
+    parse_demo_env 纯函数 + 模块缺省态。"""
     from app import config
     assert config.parse_demo_env("") == set()                        # 缺省/空 = 全关
     assert config.parse_demo_env("live,chat") == {"live", "chat"}
@@ -7655,13 +7656,14 @@ def test_r222_demo_switch():
 def test_r222_demo_routes(client):
     """R222：/demo/{name} 白名单路由 + GET /api/demo 数据源——默认（RELAY_DEMO 空）全关：
     各 demo 页 404（已关闭/未发布/未知 三类文案区分）、/api/demo 空列表；RELAY_DEMO=live,chat
-    时 /demo/live 与 /demo/chat 200（含页面锚点）、image 仍 404「未发布」、/api/demo 只列
+    时 /demo/live 与 /demo/chat 200（含页面锚点）、image 404「已关闭」（已发布但开关集未含）、
+    video 404「未发布」（v2.2.10 R243 image 落地后的唯一预留位）、/api/demo 只列
     已发布且开启的页。改 config.DEMO_ENABLED 在 finally 还原（模块级全局态）。"""
     from app import config
     # 默认全关：三类 404 文案区分（关闭 / 未发布 / 未知）
     r = client.get("/demo/live")
     assert r.status_code == 404 and "已关闭" in r.json()["detail"], r.text
-    r = client.get("/demo/image")
+    r = client.get("/demo/video")
     assert r.status_code == 404 and "未发布" in r.json()["detail"], r.text
     r = client.get("/demo/bogus")
     assert r.status_code == 404 and "未知" in r.json()["detail"], r.text
@@ -7707,7 +7709,10 @@ def test_r222_demo_routes(client):
         assert "stream_options" in r.text, "chat.html 载荷锚点缺失（model/messages/stream 固定验证形）"
         assert '"tools"' not in r.text and "tools:" not in r.text, \
             "chat.html 不应出现工具调用面（demo 页仅对话验证用）"
-        assert client.get("/demo/image").status_code == 404          # 预留位仍「未发布」
+        r = client.get("/demo/image")
+        assert r.status_code == 404 and "已关闭" in r.json()["detail"], r.text   # image 已发布（v2.2.10 R243），此开关集未含 image
+        r = client.get("/demo/video")
+        assert r.status_code == 404 and "未发布" in r.json()["detail"], r.text   # 唯一剩余预留位
         assert client.get("/demo/bogus").status_code == 404          # 未知名
         demos = {d["name"] for d in client.get("/api/demo").json()["demos"]}
         assert demos == {"live", "chat"}, demos                      # 只列已发布且开启的页
@@ -8550,3 +8555,83 @@ def test_r242_fast_path_no_heartbeat(client, hdr):
     text = "".join((ch.get("delta") or {}).get("content") or ""
                    for d in datas[:-1] for ch in (json.loads(d).get("choices") or []))
     assert text == "hello from fake"
+
+# ---------------------------------------------------------------- v2.2.10 R243 Image demo 页落地（/demo/image + DEMO_PAGES 补位）
+def test_r243_image_demo_page(client):
+    """v2.2.10 R243：Image demo 页落地（app/static/image.html + config.DEMO_PAGES image 补位）：
+    - 页面锚点（v2.2.10 R243 来源标注 / key 门 + 模型双下拉 / /v1/images 主链路 / 租户门禁
+      /v1/demo-access / model_kind==="image" 过滤 / Authorization 运行时拼接 / 结果区
+      url+b64_json 双形态兼容 / #studio[hidden] 防 display 覆盖）
+    - 路由三分支随 image 发布变化：开关集未含 image → 404「已关闭」；/demo/video 仍是
+      404「未发布」（唯一剩余预留位）；开关含 image → 200 + 页面锚点
+    - /api/demo 只列已发布且开启的页（含 image，label「Image 图像」）
+    - 旧锚点同步：image 落地后 main.py / .env.example / config.py 的「image/video 预留位」
+      措辞清零（video 独占预留位）
+    改 config.DEMO_ENABLED 在 finally 还原（模块级全局态，体例同 test_r222_demo_routes）。"""
+    from pathlib import Path
+    from app import config
+
+    root = Path(__file__).resolve().parent.parent
+    # ① 旧措辞同步：image 落地后「image/video 预留位」不再成立（video 独占）
+    main_src = (root / "app" / "main.py").read_text(encoding="utf-8")
+    cfg_src = (root / "app" / "config.py").read_text(encoding="utf-8")
+    env_src = (root / ".env.example").read_text(encoding="utf-8")
+    assert "image/video 页面待后续版本" not in main_src
+    assert "但 video 页面待后续版本" in main_src
+    assert "image/video" not in cfg_src and "image/video" not in env_src
+    assert ("image.html", "Image 图像") in config.DEMO_PAGES.values()
+
+    # ② 默认全关（测试环境无 RELAY_DEMO）：image 已发布 → 「已关闭」而非「未发布」
+    r = client.get("/demo/image")
+    assert r.status_code == 404 and "已关闭" in r.json()["detail"], r.text
+    r = client.get("/demo/video")
+    assert r.status_code == 404 and "未发布" in r.json()["detail"], r.text
+
+    # ③ 开 image（模拟 RELAY_DEMO 含 image 重启后的模块态）：200 + 页面锚点
+    _orig = set(config.DEMO_ENABLED)
+    config.DEMO_ENABLED = {"image"}
+    try:
+        r = client.get("/demo/image")
+        assert r.status_code == 200 and "text/html" in r.headers.get("content-type", ""), r.text[:200]
+        for anchor in (
+            "v2.2.10 R243",                        # 页面来源标注
+            'id="modelGateSel"',                   # gate 卡片模型下拉（贴 key 后直接可下拉选）
+            'id="modelSel"',                       # 顶栏模型下拉
+            'id="btnStart"',                        # key 门「开始出图」
+            'id="prompt"',                          # 提示词输入
+            'id="sizeSel"',                          # 尺寸参数
+            'id="nSel"',                             # 张数参数
+            'id="btnGen"',                           # 生成键（生成中变取消）
+            'id="results"',                          # 结果网格（url / b64 双形态）
+            'id="sugs"',                             # 空状态建议气泡
+            'id="baseEcho"',                         # API 基址回显（恒自动推导，无手填项）
+            '"/images"',                              # /v1/images 主链路
+            '"/demo-access"',                         # v2.2.6 R223 租户门禁先于模型拉取
+            'model_kind === "image"',                 # 模型过滤与 R220 model_kind 同源（仅 image 型）
+            '"Bea" + "rer "',                          # Authorization 头运行时拼接（页面不落 Bearer 字面量）
+            "b64_json",                                # 产物形态兼容：url 直链 / b64 内联
+            "#studio[hidden]{display:none}",            # 双状态常驻 DOM 时 hidden 属性不被 display 盖掉
+        ):
+            assert anchor in r.text, f"image.html 缺 R243 锚点 {anchor!r}"
+        assert "Bearer" not in r.text, "image.html 不得含 Bearer 字面量（脱敏器体例）"
+
+        # /api/demo：只列已发布且开启的页（当前仅 image 开启）
+        demos = {d["name"]: d for d in client.get("/api/demo").json()["demos"]}
+        assert set(demos) == {"image"}, demos
+        assert demos["image"]["url"] == "/demo/image"
+        assert demos["image"]["label"] == "Image 图像"
+    finally:
+        config.DEMO_ENABLED = _orig
+
+    # ④ 三页齐开（RELAY_DEMO=live,chat,image 形态）：/api/demo 列 3 项、video 仍「未发布」
+    _orig = set(config.DEMO_ENABLED)
+    config.DEMO_ENABLED = {"live", "chat", "image"}
+    try:
+        assert client.get("/demo/image").status_code == 200
+        assert client.get("/demo/chat").status_code == 200
+        r = client.get("/demo/video")
+        assert r.status_code == 404 and "未发布" in r.json()["detail"], r.text
+        names = {d["name"] for d in client.get("/api/demo").json()["demos"]}
+        assert names == {"live", "chat", "image"}, names
+    finally:
+        config.DEMO_ENABLED = _orig

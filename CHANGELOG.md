@@ -4,6 +4,8 @@
 
 ## [2.2.10] - 2026-12-29
 
+**R243 Image demo 页落地**（`/demo/image` + `config.DEMO_PAGES` image 占位补 `image.html` + 零依赖页面）：动机 = 租户已接入三类 image 模型（Agnes agnes-image-2.5-flash / 智谱 cogview-3-flash / 商汤 sensenova-u1.6-lite，均可走既有 `/v1/images` 透传端点），用户要「选模型、配参数与提示词就出图」的开箱 demo。页面规格与 chat/live 同家族：key 门卡片（贴 key ~500ms 防抖自动拉本租户图像模型——**仅 `model_kind=image`**，与 R220 同源；未标类型的图像模型需在控制台平台页把模型「类型」选成「图像」后热载生效）→ 出图主界面（顶栏模型下拉 + 提示词 textarea + 尺寸/张数参数行（留空 = 上游默认，最少字段防 400）+ 生成键（生成中变「■ 取消」走 AbortController））；结果网格兼容两种产物形态——`data[].url`（直链带有效期，「原图 ↗」新窗打开）与 `data[].b64_json`（base64 内联渲染，`onerror` 换 jpeg mime 重试一次）；租户门禁先查 `/v1/demo-access`（R223 体例）、API 基址恒自动推导、key 不进 URL。同步：`main.py` 404 文案与 `config.py`/`.env.example`/注释的「image/video 预留位」→「video 预留位」（image 已落地，video 为唯一剩余占位）；test_r222 旧锚点随动（默认全关时 /demo/image 从「未发布」变「已关闭」、/demo/video 承接「未发布」断言）；回归 `test_r243_image_demo_page`
+
 ## [2.2.9] - 2026-12-29
 
 ### 概览页 / 用量统计页数据展示优化（R230–R241）

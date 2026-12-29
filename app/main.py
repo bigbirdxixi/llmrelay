@@ -977,8 +977,8 @@ async def index():
 
 
 # Demo 参考客户端页注册表（v2.2.6 R222；R223 挪至 config.DEMO_PAGES——live/main/tests 共用，
-# 避免环引）：name -> (页面文件, 显示名)。image/video 为预留位（页面未发布，文件 None）——
-# .env 开关已就位，后续版本落页面后在 config.DEMO_PAGES 补文件名即可。
+# 避免环引）：name -> (页面文件, 显示名)。video 为预留位（页面未发布，文件 None）——
+# .env 开关已就位，后续版本落页面后在 config.DEMO_PAGES 补文件名即可（image 已于 v2.2.10 R243 落地）。
 DEMO_PAGES = config.DEMO_PAGES
 
 
@@ -987,7 +987,7 @@ async def demo_page(name: str):
     """v2.2.5 R219 起 /demo/live 直接 serve 官方参考客户端（免单独起静态服务）；v2.2.6 R222
     泛化为 /demo/{name} 白名单路由 + 单环境变量开关（RELAY_DEMO，config.DEMO_ENABLED）：
     RELAY_DEMO 未设/空 = 全部 demo 页 404；设 "live,chat" = 开对应已发布页。
-    页面未发布（image/video 预留位）→ 404 带「未发布」说明。页面从自身地址推导 /v1 基址
+    页面未发布（video 预留位）→ 404 带「未发布」说明。页面从自身地址推导 /v1 基址
     （留 base_path 如 /llmrelay，https→wss 同理）；key 不进页面 URL。base_path 下经
     中间件在 /llmrelay/demo/<name> 亦可达。"""
     if name not in DEMO_PAGES:
@@ -997,7 +997,7 @@ async def demo_page(name: str):
     page_file, _label = DEMO_PAGES[name]
     if page_file is None:
         return JSONResponse(
-            {"detail": f"demo 页 {name} 未发布（RELAY_DEMO 可设 live,chat,image,video，但 image/video 页面待后续版本）"},
+            {"detail": f"demo 页 {name} 未发布（RELAY_DEMO 可设 live,chat,image,video，但 video 页面待后续版本）"},
             status_code=404)
     if name not in config.DEMO_ENABLED:
         return JSONResponse(
