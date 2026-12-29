@@ -8816,3 +8816,41 @@ def test_r245_image_caps_vision_input_model_index(client, hdr, upstream_port):
     for tok in ("mc_style", "mc_fne", "mc_vision", "capsChanged", "model_image_caps",
                 "model_vision_input", "图像能力", "支持图片输入"):
         assert tok in page, f"index.html 缺 R245 锚点: {tok}"
+
+
+# ---------------------------------------------------------------- v2.2.10 R246 image.html 描述符驱动（参考图区 + 参数面板 + edits 端点走线）
+def test_r246_image_page_caps_driven(client):
+    """v2.2.10 R246：/demo/image 页按模型 image_caps 描述符渲染（R245 透出的字段驱动）：
+    - 参考图区（文件 → 内存 DataURI / 贴 URL，不落服务器盘；张数/10MB 客户端预校验）
+    - input_images.style 三态走线：none=隐藏+「仅支持文生图」小字 / inline=内联本端点字段
+      （单张字符串、多张数组）/ edits=有参考图走 /v1/images/edits（JSON images:[{image_url}]）
+    - 参数面板：尺寸值表（caps.size.values，未配置 = R243 默认 6 项）/ 比例 / 质量 /
+      张数上限 n_max（=1 隐藏且不发 n）/ 附加参数（watermark/seed/negative_prompt 勾选显隐）
+    - b64 产物下载按钮
+    - 锚点全部落在 app/static/image.html 页面源码（前端零依赖规格，不引入外部库）"""
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    page = (root / "app" / "static" / "image.html").read_text(encoding="utf-8")
+    for anchor in (
+            "v2.2.10 R246",                  # 页面来源标注
+            'id="refWrap"',                   # 参考图区容器（默认 hidden，caps 驱动显隐）
+            'id="refFile"',                   # 文件多选（image/*）
+            'id="refUrl"',                    # URL 直填
+            'id="refThumbs"',                  # 缩略图（可删）
+            'id="ratioSel"',                   # 比例（caps.size.ratios）
+            'id="qualitySel"',                 # 质量（caps.quality）
+            'id="seedIn"', 'id="wmIn"', 'id="negIn"',   # 附加参数（caps.params）
+            "image_caps",                     # 描述符字段名（/v1/models 透出）
+            "images/edits",                   # edits 端点走线
+            "image_url",                      # 商汤 JSON 契约 images:[{image_url}]
+            "该模型仅支持文生图",              # style=none 小字
+            "不落盘",                          # 不落服务器盘注释
+            "readAsDataURL",                  # 文件 → 内存 DataURI
+            "REF_MAX_BYTES",                  # 10MB 客户端预校验
+            'download="llmrelay-img',         # b64 产物下载按钮
+    ):
+        assert anchor in page, f"image.html 缺 R246 锚点: {anchor}"
+    # R243 既有锚点未被 R246 破坏（key 门/模型过滤/结果双形态）
+    for anchor in ('id="modelGateSel"', 'id="modelSel"', 'id="btnStart"',
+                   'model_kind === "image"', "b64_json"):
+        assert anchor in page, f"image.html R246 改坏了既有锚点: {anchor}"

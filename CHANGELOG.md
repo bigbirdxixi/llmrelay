@@ -15,6 +15,12 @@
 - **PRESET note 三处补推荐值**（llmrelay-upstream-presets 体例）：智谱 cogview-3-flash（仅文生图、精确尺寸 7 值、出图至多 1）、Agnes agnes-image-2.5-flash（内联本端点 image 字段、多图合成、档位 1K–4K + 8 比例）、商汤 sensenova-u1.6-lite（edits 端点 + 档位 1K/2K/4K + 10 比例 + 参考图 256–4096px/≤2:1/≤10MB）。
 - README「extra 高级项」补 model_image_caps / model_vision_input schema；回归 `test_r245_image_caps_vision_input_model_index`（列表+单查透出 / 未配置不带键 / 管理端列表 extra 往返 / PRESET note 锚点 / index.html 结构锚点）
 
+**R246 image.html 描述符驱动升级（参考图区 + 参数面板 + /v1/images/edits 走线，图生图/多图合成开箱可用）**：动机 = R243 出图页只有文生图表单，模型其它能力（图生图/参考图/多图合成、各家参数差异）没有展现面。改动全在 `app/static/image.html`（零依赖规格不变）：
+- **参考图区**（`#refWrap`，按当前模型 `image_caps.input_images.style` 显隐）：本地文件多选 → FileReader **内存** DataURI / 贴图片 URL；缩略图可删；张数上限（`input_images.max`，缺省 3）与单文件 10MB 客户端预校验（越界先红字、不烧上游）；参考图仅存在于请求体内存透传上游——**服务器不落盘**（页面无上传端点、relay 无图片写盘路径）。
+- **走线三态**：`none` = 隐藏参考图区 + 「该模型仅支持文生图」小字（智谱 cogview）；`inline` = 参考图挂 `/v1/images` 请求体顶格字段（`input_images.field`，缺省 `image`；单张字符串、多张数组 = Agnes 多图合成）；`edits` = 有参考图时改走 `/v1/images/edits`（R244 新端点，JSON `images:[{image_url}]` 商汤契约），无参考图自动回落 `/v1/images` 文生图（商汤两栖）。
+- **参数面板按描述符渲染**：尺寸可选值（`caps.size.values`——档位 1K/2K/… 或精确 WxH；未配置 = R243 默认 6 项）、比例（`caps.size.ratios`，字段名 `size.ratio_field` 缺省 `aspect_ratio`）、质量（`caps.quality` 逗号分隔）、出图张数（`n_max`；=1 时隐藏控件且不发 `n`——智谱无 n 参数）、附加参数 `params`（watermark/seed/negative_prompt 勾选才显控件、留空不发）；**留空项一律不进请求体**（最少字段防 400 体例保留）。
+- 结果区 b64 产物加「下载」按钮（data URI 直下）；切模型即重渲面板（`applyCaps`）。回归 `test_r246_image_page_caps_driven`（20 个页面锚点 + R243 既有锚点不破坏断言）
+
 ## [2.2.9] - 2026-12-29
 
 ### 概览页 / 用量统计页数据展示优化（R230–R241）

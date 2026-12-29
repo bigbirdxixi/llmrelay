@@ -1,12 +1,17 @@
 <!DOCTYPE html>
 <!--
-  llmrelay Image 参考客户端（v2.2.10 R243）
+  llmrelay Image 参考客户端（v2.2.10 R243；R246 描述符驱动升级）
   官方交付的 /v1/images 参考客户端：选模型 + 提示词 + 参数 → 出图。
   模型从本租户 /v1/models 自动拉取（仅 image 型：model_kind === "image"，与 R220 同源）。
   零依赖：纯浏览器（fetch + DOM），无 npm/无框架。
   起法：GET /demo/image（base_path 下为 /llmrelay/demo/image）；API 基址从本页地址自动推导。
   key 不进页面 URL（页面可分享不泄 key），存浏览器 localStorage，随 Authorization 头传。
   产物形态兼容：上游回 data[].url（直链，带有效期）或 data[].b64_json（base64 内联），页面自动识别。
+  v2.2.10 R246（描述符驱动）：模型 image_caps（/v1/models 透出，控制台「图像能力」输入区配置）
+  决定本页渲染——参考图区（input_images.style：none 隐藏+「仅文生图」/ inline 内联本端点字段
+  / edits 走 /v1/images/edits JSON images:[{image_url}]）+ 尺寸（tiers/exact 值表）/ 比例 /
+  质量 / 出图张数（n_max）/ 附加参数（watermark/seed/negative_prompt）显隐与可选值；
+  参考图仅浏览器内存 DataURI / URL 字符串，随请求体透传上游，**不落服务器盘**（客户端 10MB 预校验）。
 -->
 <html lang="zh-CN">
 <head>
@@ -113,6 +118,26 @@
   .rmeta .rdl:hover{text-decoration:underline}
   .rnone{grid-column:1/-1;font-size:12.5px;color:var(--warn);padding:6px 2px}
 
+  /* v2.2.10 R246：参考图区（图生图/多图合成；按模型 image_caps 显隐） */
+  .refhead{display:flex;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap}
+  .reflbl{font-size:12px;color:var(--muted)}
+  .reflbl b{color:var(--fg);font-family:var(--mono)}
+  .refbtn{font-size:12px;color:var(--accent);cursor:pointer;user-select:none}
+  .refurl{display:flex;gap:6px;align-items:center}
+  .refurl input{background:var(--panel2);color:var(--fg);border:1px solid var(--border);border-radius:7px;
+    padding:5px 8px;font-size:12px;outline:none;font-family:var(--mono);width:170px}
+  .refurl button{background:transparent;border:1px solid var(--border);color:var(--muted);border-radius:7px;
+    padding:5px 10px;font-size:12px;cursor:pointer}
+  .refurl button:hover{color:var(--fg);border-color:var(--accent)}
+  .refhint{font-size:11.5px;color:var(--warn)}
+  .refthumbs{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+  .rthumb{position:relative;width:64px;height:64px;border:1px solid var(--border);border-radius:8px;
+    overflow:hidden;background:var(--panel2)}
+  .rthumb img{width:100%;height:100%;object-fit:cover;display:block}
+  .rthumb button{position:absolute;top:2px;right:2px;width:18px;height:18px;border-radius:5px;border:0;
+    background:rgba(0,0,0,.65);color:#fff;font-size:11px;line-height:1;cursor:pointer}
+  .refnote{margin-top:8px;font-size:11.5px;color:var(--muted)}
+
   /* ---------- 设置弹窗 ---------- */
   #modal{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;z-index:50}
   .sheet{width:440px;max-width:calc(100vw - 32px);max-height:86vh;overflow:auto;background:var(--panel);
@@ -172,8 +197,21 @@
       </div>
       <div class="promptbox">
         <textarea id="prompt" rows="3" placeholder="描述你想生成的画面（支持中英文）"></textarea>
+        <!-- v2.2.10 R246：参考图区（图生图/多图合成）——按当前模型 image_caps.input_images.style 显隐；
+             图片仅浏览器内存（FileReader → DataURI / 粘贴 URL），随请求体透传上游，不落服务器盘 -->
+        <div id="refWrap" hidden>
+          <div class="refhead">
+            <span class="reflbl">参考图 <b id="refCount">0</b>/<span id="refMax">3</span></span>
+            <label class="refbtn" for="refFile" title="选择本地图片（0 起即文生图；支持多选 = 多图合成）">📎 添加图片</label>
+            <input type="file" id="refFile" accept="image/*" multiple class="hidden">
+            <span class="refurl"><input id="refUrl" type="text" placeholder="…或贴图片 URL"><button id="btnRefUrl" type="button">添加</button></span>
+            <span class="refhint" id="refHint"></span>
+          </div>
+          <div class="refthumbs" id="refThumbs"></div>
+        </div>
+        <div id="refNote" class="refnote" hidden></div>
         <div class="params">
-          <div class="pfield"><label for="sizeSel">尺寸</label>
+          <div class="pfield" id="szField"><label for="sizeSel">尺寸</label>
             <select id="sizeSel">
               <option value="">默认（上游默认）</option>
               <option>1024x1024</option>
@@ -184,9 +222,20 @@
               <option>1328x1328</option>
             </select>
           </div>
-          <div class="pfield"><label for="nSel">张数</label>
-            <input id="nSel" type="number" min="1" max="4" value="1" title="生成张数（1–4）">
+          <div class="pfield" id="ratioField" hidden><label for="ratioSel">比例</label>
+            <select id="ratioSel"><option value="">默认</option></select>
           </div>
+          <div class="pfield" id="qualField" hidden><label for="qualitySel">质量</label>
+            <select id="qualitySel"><option value="">默认</option></select>
+          </div>
+          <div class="pfield" id="nField"><label for="nSel">张数</label>
+            <input id="nSel" type="number" min="1" max="4" value="1" title="生成张数（上限随模型 image_caps.n_max）">
+          </div>
+          <div class="pfield" id="seedField" hidden><label for="seedIn">Seed</label>
+            <input id="seedIn" type="number" min="0" placeholder="随机"></div>
+          <div class="pfield" id="wmField" hidden><label><input id="wmIn" type="checkbox"> 水印</label></div>
+          <div class="pfield" id="negField" hidden><label for="negIn">负面</label>
+            <input id="negIn" type="text" placeholder="要避免的元素"></div>
           <button id="btnGen" disabled>生成图片</button>
         </div>
       </div>
@@ -243,6 +292,10 @@
 
   // ---- 模型列表（image 型：model_kind === "image"，与 R220 model_kind 同源） ----
   let models = [];
+  let modelObjs = {};   // v2.2.10 R246：id -> 完整 /v1/models 条目（含 image_caps 描述符）
+  let refs = [];        // v2.2.10 R246：参考图（DataURI/URL 字符串，仅浏览器内存——不落服务器盘）
+  let CAPS = { caps: {} };   // v2.2.10 R246：当前模型的 image_caps（generate() 组装请求体用）
+  const REF_MAX_BYTES = 10 * 1024 * 1024;   // 参考图单文件客户端预校验（商汤契约 ≤10MB，通用上限）
   function fillModelSelects(state){
     const want = new URLSearchParams(location.search).get("model") ||
                  localStorage.getItem(LS.model) || models[0] || "";
@@ -273,7 +326,11 @@
         .filter(m => m.model_kind === "image")
         .map(m => m.id)
         .filter(id => !seen.has(id) && seen.add(id));
+      // v2.2.10 R246：保留完整条目（image_caps 描述符随 /v1/models 透出，本页据此渲染参考图区/参数面板）
+      modelObjs = {};
+      for(const m of (j.data || [])) if(m.model_kind === "image") modelObjs[m.id] = m;
       fillModelSelects("ok");
+      applyCaps($( "modelSel").value || models[0] || "");
       if(!models.length) hint("该租户暂无图像模型（在控制台平台页接入图像模型，或在模型「类型」列选「图像」）", true);
       else hint(models.length + " 个图像模型就绪", false);
       updateGen();
@@ -316,6 +373,84 @@
     const h = $("keyHint");
     h.textContent = msg || "";
     h.className = "ghint" + (isErr ? " err" : " ok");
+  }
+
+  // ---- v2.2.10 R246：image_caps 描述符驱动渲染（参考图区显隐 / 参数行可选值与开关） ----
+  function applyCaps(model){
+    const caps = (modelObjs[model] || {}).image_caps || {};
+    CAPS = { caps };
+    const ii = caps.input_images || {};
+    const style = ii.style || "none";
+    const maxRefs = ii.max || 3;
+    if(refs.length > maxRefs) refs = refs.slice(0, maxRefs);
+    renderRefs();
+    const rw = $("refWrap"), rn = $("refNote");
+    if(style === "none"){
+      rw.hidden = true; rn.hidden = false;
+      rn.textContent = "该模型仅支持文生图（无图生图/参考图端点）";
+    } else {
+      rw.hidden = false; rn.hidden = true;
+      $("refMax").textContent = String(maxRefs);
+      const h = $("refHint");
+      if(style === "edits")
+        h.textContent = refs.length ? "将走 /v1/images/edits（images: [{image_url}]）"
+                                    : "不加参考图 = 文生图（自动走 /v1/images）；加参考图 = 走 /v1/images/edits";
+      else
+        h.textContent = "参考图内联在 /v1/images 请求体（字段 " + (ii.field || "image") + "，多图即合成；仅内存透传、不落盘）";
+    }
+    // 尺寸：caps.size.values（档位 tiers / 精确值 exact）；未配置 = R243 默认 6 项
+    const sz = caps.size || {};
+    const sizeSel = $("sizeSel");
+    sizeSel.innerHTML = '<option value="">默认（上游默认）</option>';
+    const szVals = sz.values ? String(sz.values).split(",").map(s => s.trim()).filter(Boolean)
+                             : ["1024x1024", "1024x1536", "1536x1024", "768x1152", "1152x768", "1328x1328"];
+    szVals.forEach(v => sizeSel.insertAdjacentHTML("beforeend", "<option>" + escH(v) + "</option>"));
+    // 比例：caps.size.ratios（有值才显）
+    const ratios = sz.ratios ? String(sz.ratios).split(",").map(s => s.trim()).filter(Boolean) : [];
+    $("ratioField").hidden = !ratios.length;
+    $("ratioSel").innerHTML = '<option value="">默认</option>' +
+      ratios.map(v => "<option>" + escH(v) + "</option>").join("");
+    // 质量：caps.quality（逗号分隔选项）
+    const quals = caps.quality ? String(caps.quality).split(",").map(s => s.trim()).filter(Boolean) : [];
+    $("qualField").hidden = !quals.length;
+    $("qualitySel").innerHTML = '<option value="">默认</option>' +
+      quals.map(v => "<option>" + escH(v) + "</option>").join("");
+    // 出图张数：n_max=1（如智谱）隐藏张数控件且不发 n
+    const nMax = caps.n_max || 4;
+    $("nField").hidden = nMax <= 1;
+    $("nSel").max = String(nMax);
+    // 附加参数开关（params 描述符：watermark / seed / negative_prompt）
+    const pm = caps.params || [];
+    $("seedField").hidden = !pm.includes("seed");
+    $("wmField").hidden = !pm.includes("watermark");
+    $("negField").hidden = !pm.includes("negative_prompt");
+  }
+
+  // ---- v2.2.10 R246：参考图管理（文件 → FileReader DataURI / 贴 URL；仅内存） ----
+  function hintRefs(msg){ $("refHint").textContent = msg || ""; }
+  function renderRefs(){
+    $("refCount").textContent = String(refs.length);
+    $("refThumbs").innerHTML = refs.map((u, i) =>
+      '<div class="rthumb"><img src="' + escH(u) + '" alt="参考图 ' + (i + 1) + '">' +
+      '<button data-i="' + i + '" title="移除">×</button></div>').join("");
+  }
+  function addRefUrl(){
+    const u = $("refUrl").value.trim();
+    if(!u) return;
+    if(!/^https?:\/\/|^data:image\//i.test(u)){ hintRefs("仅支持 http(s) 图片链接"); return; }
+    const maxRefs = ((CAPS.caps.input_images || {}).max || 3);
+    if(refs.length >= maxRefs){ hintRefs("该模型参考图至多 " + maxRefs + " 张"); return; }
+    refs.push(u); $("refUrl").value = ""; renderRefs(); hintRefs("");
+  }
+  function addRefFile(file){
+    if(file.size > REF_MAX_BYTES){ hintRefs("参考图 " + file.name + " 超过 10MB，请压缩后再加"); return; }
+    const rd = new FileReader();
+    rd.onload = () => {
+      const maxRefs = ((CAPS.caps.input_images || {}).max || 3);
+      if(refs.length >= maxRefs){ hintRefs("该模型参考图至多 " + maxRefs + " 张（" + file.name + " 未加）"); return; }
+      refs.push(String(rd.result)); renderRefs(); hintRefs("");
+    };
+    rd.readAsDataURL(file);   // 仅内存 DataURI——随请求体透传上游，服务器不落盘
   }
 
   // ---- 出图 ----
@@ -361,7 +496,9 @@
       }
       if(fmt === "url") kb = "直链";
       meta.innerHTML = escH(dt + "s · " + fmt + (kb !== "—" ? " · " + escH(kb) : "")) +
-        (it.url ? '<a class="rdl" href="' + escH(it.url) + '" target="_blank" rel="noopener">原图 ↗</a>' : "");
+        (it.url ? '<a class="rdl" href="' + escH(it.url) + '" target="_blank" rel="noopener">原图 ↗</a>' : "") +
+        // v2.2.10 R246：b64 产物内联渲染 + 下载按钮（data URI 直接下载，不落盘）
+        (fmt === "b64" ? '<a class="rdl" style="margin-left:8px" href="' + src + '" download="llmrelay-img-' + i + '.png">下载</a>' : "");
       fig.appendChild(img);
       fig.appendChild(meta);
       grid.appendChild(fig);
@@ -374,11 +511,31 @@
     localStorage.setItem(LS.model, model);
     const prompt = $("prompt").value.trim();
     if(!prompt) return;
+    // v2.2.10 R246：请求体按 image_caps 描述符组装——端点（inline=内联本端点 / edits=有参考图走
+    // /v1/images/edits）+ 尺寸/比例/质量/张数/附加参数（留空项不发，最少字段防 400）
+    const caps = CAPS.caps || {};
+    const ii = caps.input_images || {};
+    const style = ii.style || "none";
     const body = { model, prompt };
+    let path = "/images";
+    if(refs.length && style === "edits"){
+      path = "/images/edits";
+      body.images = refs.map(u => ({ image_url: u }));   // 商汤契约：JSON 对象数组（非 OpenAI multipart）
+    } else if(refs.length && style === "inline"){
+      body[ii.field || "image"] = refs.length === 1 ? refs[0] : refs;   // Agnes：单张字符串、多张数组（合成）
+    }
     const size = $("sizeSel").value;
     if(size) body.size = size;
-    const n = Math.min(4, Math.max(1, Number($("nSel").value) || 1));
+    const ratio = $("ratioSel").value;
+    if(ratio) body[(caps.size || {}).ratio_field || "aspect_ratio"] = ratio;
+    const qual = $("qualitySel").value;
+    if(qual) body.quality = qual;
+    const nMax = $("nSel").max ? Number($("nSel").max) : 4;
+    const n = $("nField").hidden ? 1 : Math.min(nMax, Math.max(1, Number($("nSel").value) || 1));
     if(n > 1) body.n = n;
+    if(!$("seedField").hidden && $("seedIn").value !== "") body.seed = Number($("seedIn").value);
+    if(!$("wmField").hidden && $("wmIn").checked) body.watermark = true;
+    if(!$("negField").hidden && $("negIn").value.trim()) body.negative_prompt = $("negIn").value.trim();
 
     busy = true;
     const btn = $("btnGen");
@@ -386,7 +543,7 @@
     ctrl = new AbortController();
     const t0 = Date.now();
     try{
-      const res = await fetch(apiBase() + "/images", {
+      const res = await fetch(apiBase() + path, {
         method: "POST", signal: ctrl.signal,
         headers: { "Content-Type": "application/json", "Authorization": "Bea" + "rer " + keyNow() },
         body: JSON.stringify(body),
@@ -439,7 +596,21 @@
     if(!v) return;
     localStorage.setItem(LS.model, v);
     $("modelGateSel").value = v;          // 回填 gate 卡片下拉
+    applyCaps(v);                          // v2.2.10 R246：切模型 → 重渲参考图区与参数面板
     updateGen();
+  });
+  // v2.2.10 R246：参考图事件（文件多选 → 内存 DataURI；URL 添加；缩略图移除）
+  $("refFile").addEventListener("change", e => {
+    [...e.target.files].forEach(f => addRefFile(f));
+    e.target.value = "";
+  });
+  $("btnRefUrl").addEventListener("click", addRefUrl);
+  $("refUrl").addEventListener("keydown", e => { if(e.key === "Enter"){ e.preventDefault(); addRefUrl(); } });
+  $("refThumbs").addEventListener("click", e => {
+    const b = e.target.closest("button[data-i]");
+    if(!b) return;
+    refs.splice(Number(b.dataset.i), 1);
+    renderRefs();
   });
   // 设置弹窗
   function openModal(){ syncKeyInputs(keyNow()); $("modal").classList.remove("hidden"); }
