@@ -38,7 +38,12 @@
 **R251 image demo 页：参考图 magic 预校验 + curl 命令无明文 key（用户定案，源于商汤 400 实证）**：动机 = 用户实测 sensenova-u1.6-lite 双参考图 400 `invalid images[1].image_url: data URL media type does not match the image content`——第 2 张图文件扩展名与真实内容不符（实际 JPEG 却命名 .png，浏览器 DataURI 声明跟着扩展名走），上游内容嗅探拒绝。改动全在 `app/static/image.html`（零依赖规格不变）：
 - **参考图预校验②**（`sniffImageMagic`，与 R246 10MB 大小预校验同体例）：本地参考图先读前 32 字节嗅真实格式（PNG/JPEG/GIF/WEBP magic），文件声明 mime 与真实不符时**自动纠正 DataURI 的 mime 前缀**并黄字提示（「已自动纠正 data URL 声明类型」）——预校验=先查出并修好，不让错声明烧上游；嗅不出（未知/损坏格式）不拦，交由上游报错可见（demo 验证用途）。
 - **curl 命令永不显明文 key**（用户定案）：Authorization 恒 `<YOUR_API_KEY>` 占位符 + 说明文案（「明文 key 不入命令，运行时替换」）；页面实发请求仍用页内 key（fetch 头运行时拼接，脱敏体例不变）。
-回归 `test_r251_image_page_magic_preflight_and_keyless_curl`（magic 嗅探/纠正提示/占位符锚点 + 明文 key 拼接负向断言）
+回归 `test_r251_image_page_magic_preflight_and_keyless_curl`（magic 嗅探/纠正提示/占位符锚点 + 明文 key 负向断言）
+
+**R252 控制台图像能力配置弹窗化（用户定案：界面整洁）**：动机 = 用户看「编辑平台」弹窗截图定案——模型行内联铺开的「图像能力」三行栅格整块太占版面，改为**「模型类型」选项前加一个「⚙ 图像能力」按钮，点击再弹出配置表单**。改动全在 `app/static/index.html`（收集/保存机制不动）：
+- **模型行**（`renderModelReasoning` 模板）：类型=图像 的行不再内联 `${capsHtml}` 整块，改为 `.mmain` 内「模型类型」下拉前的「⚙ 图像能力」按钮（`.mcapsbtn`；`S.editCaps` 已有该模型条目时带 ✓ 标）；类型切换重渲时按钮随显隐（`kindChanged` 机制不变）。
+- **二级弹窗**（`#capsModal`，z-index 70 压在平台编辑 #modal 之上）：`openCapsModal(model)` 渲染 `capsFormHtml(model)`（原三行栅格表单整段移入该函数，R249 栅格 CSS/锚点全保留）；change 实时 `collectCaps` 收进 `S.editCaps`（保存平台时组进 `extra.model_image_caps`，同 R245 机制）；`closeCapsModal`（×/Esc/点遮罩）收尾收集 + `refreshCapsBtn` 刷新该行 ✓ 标。
+回归 `test_r252_console_image_caps_modal`（弹窗/按钮/收集函数锚点 + 行内 `capsHtml` 撤净负向断言；R248/R245 既有锚点不破坏）
 
 ## [2.2.9] - 2026-12-29
 

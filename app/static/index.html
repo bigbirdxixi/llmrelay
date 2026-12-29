@@ -334,6 +334,23 @@ tbody tr:hover td{background:#101a28}
 .mcaps .mc_ratio{width:120px}
 .mcaps .mc_qual{width:100px}
 .mcaps input[type=checkbox]{width:13px;height:13px;accent-color:var(--accent)}
+/* v2.2.10 R252：图像能力弹窗化——模型行「⚙ 图像能力」按钮 + #capsModal 二级弹窗（z 压在 #modal 之上）；
+   列表行更整洁，配置表单收进弹窗（同一份 R249 栅格，.mcaps 样式复用） */
+.mcapsbtn{font-size:11px;padding:2px 8px;background:var(--bg2);color:var(--muted);border:1px solid var(--line);
+  border-radius:6px;cursor:pointer;white-space:nowrap}
+.mcapsbtn:hover{border-color:var(--accent);color:var(--text)}
+.mcapsbtn:active{transform:translateY(1px)}
+#capsModal{position:fixed;inset:0;background:rgba(4,8,12,.55);z-index:70;display:flex;align-items:center;justify-content:center}
+#capsModal[hidden]{display:none}
+.capsbox{background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 40px rgba(0,0,0,.45);
+  max-width:600px;width:calc(100% - 32px);max-height:80vh;overflow:auto}
+.capshead{display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border-bottom:1px solid var(--line);
+  font-weight:600;font-size:13px}
+.capsclose{font-size:14px;line-height:1;padding:2px 8px;background:var(--bg2);color:var(--muted);border:1px solid var(--line);
+  border-radius:6px;cursor:pointer}
+.capsclose:hover{border-color:var(--accent);color:var(--text)}
+.capsfoot{padding:8px 14px 12px;font-size:11px;color:var(--dim);border-top:1px dashed var(--line);margin-top:6px}
+#capsBody .mcaps{border-top:none;margin-top:0;padding:10px 14px 4px}
 .mhead .hcell.hctx{width:96px;flex:0 0 auto}
 /* 模型列表首排表头：sticky 置顶（列表 240px 内滚动时不随动），列宽与行控件 1:1（同 30px 首列栅格） */
 .mhead{display:grid;grid-template-columns:30px minmax(0,1fr);gap:0 8px;position:sticky;top:0;z-index:2;
@@ -409,6 +426,16 @@ tbody tr:hover td{background:#101a28}
 </div>
 
 <div id="modal"><div class="sheet" id="modalBody"></div></div>
+<!-- v2.2.10 R252：图像能力配置弹窗（模型行「⚙ 图像能力」按钮打开；表单 = capsFormHtml 三行栅格，
+     change 实时收集进 S.editCaps，点「保存平台」随 extra.model_image_caps 提交；Esc / 点遮罩 / × 关闭） -->
+<div id="capsModal" hidden onmousedown="if(event.target===this)closeCapsModal()">
+  <div class="capsbox">
+    <div class="capshead"><span id="capsTitle" class="mono">图像能力</span>
+      <button type="button" class="capsclose" title="关闭（改动已自动收集）" onclick="closeCapsModal()">×</button></div>
+    <div id="capsBody"></div>
+    <div class="capsfoot">改动已自动收集；回到「编辑平台」点「保存」时随 extra.model_image_caps 提交（同 R245 机制）</div>
+  </div>
+</div>
 <div id="toast"></div>
 
 <script>
@@ -1930,7 +1957,7 @@ function kindChanged(sel){
   // 生成类模型没有思考策略/关闭写法：置灰这两列
   const gen = !!sel.value;
   row.querySelectorAll(".mrs,.mrf").forEach(el => { el.disabled = gen; el.style.opacity = gen ? ".45" : ""; });
-  // v2.2.10 R245 → R249：类型切换要显隐「图像能力输入区」——重渲模型清单（状态在 S.*，重渲不丢）
+  // v2.2.10 R245 → R249 → R252：类型切换要显隐「⚙ 图像能力」按钮——重渲模型清单（状态在 S.*，重渲不丢）
   renderModelReasoning();
 }
 
@@ -1989,66 +2016,19 @@ function renderModelReasoning(){
     const ruleSel = `<select class="mprule" title="${k === "live" ? "价格规则：Live 实时对话按此规则原样计费（同 chat 5 字段口径，会话结束结算）——token 数取上游 usageMetadata → 输入/输出/缓存费，会话时长 → 秒费，每次会话 → 请求费；填了哪几项就按哪几项算，未选/全 0 = 免费只统计（设置 → 价格规则 维护）" : "价格规则：选中后该模型的成功调用按此规则的五项价格计费（设置 → 价格规则 维护）"}" onchange="ruleChanged(this)">${rulOpts}</select>`;
     const _upCtx = parseInt((((S.availCtx || {})[S.editingPlatform]) || {})[m], 10);
     const ctxPh = (_upCtx > 0) ? ("上游 " + _upCtx) : "跟随上游";
-    // v2.2.10 R245 → R248/R249：图像能力描述符输入区（类型=图像 时整块显）——结构化输入框
-    // （「上下文大小」同体例：输入区即权威、自动组进 extra.model_image_caps，不手写裸 JSON）；
-    // R249 重排：两列栅格（行标签 40px + 控件区），控件在自身区域内换行，不跨列串排
-    const cap = S.editCaps[m] || {};
-    const _fns = cap.fns || ["t2i"];
-    const _ii = cap.input_images || {};
-    const _sz = cap.size || {};
-    let capsHtml = "";
+    // v2.2.10 R245 → R248/R249 → R252：图像能力——R252 起不再行内整块铺开，改为「⚙ 图像能力」
+    // 按钮（位于「模型类型」选项前）+ 点击弹出 #capsModal 二级弹窗（表单 = capsFormHtml，
+    // 收集机制不变：S.editCaps → 保存平台时组进 extra.model_image_caps）；行上 ✓ 标 = 该模型已配过
+    let capsBtn = "";
     if (k === "image") {
-      const _st = _ii.style || "none";
-      const _pm = cap.params || [];
-      capsHtml = `<div class="mcaps" data-model="${esc(m)}">
-        <div class="mcrow">
-          <span class="mcx">功能与参考图</span>
-          <div class="mcctl">
-            <label class="mck"><input type="checkbox" class="mc_fnt2i" ${_fns.indexOf("t2i") >= 0 ? "checked" : ""}/> 文生图</label>
-            <label class="mck"><input type="checkbox" class="mc_fne" ${_fns.indexOf("edit") >= 0 ? "checked" : ""}/> 图生图</label>
-            <span class="mclab">参考图传法</span>
-            <select class="mc_style" title="参考图（图生图）传法：无 = 该模型只出文生图；内联 = 参考图挂在 /v1/images 请求体（字段名在右）；edits 端点 = 走 /v1/images/edits（JSON images 字段，如商汤）" onchange="mcStyleToggle(this)">
-              <option value="none" ${_st === "none" ? "selected" : ""}>无（仅文生图）</option>
-              <option value="inline" ${_st === "inline" ? "selected" : ""}>内联本端点</option>
-              <option value="edits" ${_st === "edits" ? "selected" : ""}>edits 端点</option></select>
-            <span class="mc_fieldwrap" style="${_st === "inline" ? "" : "display:none"}">
-              <input class="mc_field" type="text" placeholder="字段名（image）" value="${esc(_ii.field || "")}" title="内联参考图在 /v1/images 请求体顶格的字段名（Agnes 为 image；留空默认 image）"/>
-            </span>
-            <span class="mclab">至多</span><input class="mc_max" type="number" min="1" max="9" value="${esc(_ii.max != null ? _ii.max : 3)}"/> <span class="mcunit">张</span>
-          </div>
-        </div>
-        <div class="mcrow">
-          <span class="mcx">尺寸与质量</span>
-          <div class="mcctl">
-            <select class="mc_szstyle" title="尺寸体系：上游默认 = 不给尺寸选择；档位 = 1K/2K/3K/4K 类；精确值 = WxH">
-              <option value="" ${(_sz.style || "") === "" ? "selected" : ""}>上游默认</option>
-              <option value="tiers" ${_sz.style === "tiers" ? "selected" : ""}>档位</option>
-              <option value="exact" ${_sz.style === "exact" ? "selected" : ""}>精确值</option></select>
-            <input class="mc_szval" type="text" placeholder="尺寸选项（1K,2K,4K 或 1024x1024,768x1664）" value="${esc(_sz.values || "")}" title="逗号分隔的尺寸可选值（档位选「1K,2K,…」；精确值选「1024x1024,768x1664,…」；留空 = 不给尺寸选择）"/>
-            <input class="mc_ratio" type="text" placeholder="比例（1:1,16:9,…）" value="${esc(_sz.ratios || "")}" title="逗号分隔的比例可选值（留空 = 不给比例选择）"/>
-            <input class="mc_qual" type="text" placeholder="质量（standard,hd）" value="${esc(cap.quality || "")}" title="逗号分隔的质量选项（留空 = 不显示质量选择）"/>
-          </div>
-        </div>
-        <div class="mcrow">
-          <span class="mcx">出图与输出</span>
-          <div class="mcctl">
-            <span class="mclab">至多</span><input class="mc_nmax" type="number" min="1" max="8" value="${esc(cap.n_max != null ? cap.n_max : 4)}"/> <span class="mcunit">张</span>
-            <label class="mck"><input type="checkbox" class="mc_p_wm" ${_pm.indexOf("watermark") >= 0 ? "checked" : ""}/> 水印</label>
-            <label class="mck"><input type="checkbox" class="mc_p_seed" ${_pm.indexOf("seed") >= 0 ? "checked" : ""}/> seed</label>
-            <label class="mck"><input type="checkbox" class="mc_p_neg" ${_pm.indexOf("negative_prompt") >= 0 ? "checked" : ""}/> 负面提示</label>
-            <select class="mc_out" title="输出形态：自动 = url / b64 都兼容（demo 页自动识别）">
-              <option value="" ${(cap.output || "") === "" ? "selected" : ""}>自动</option>
-              <option value="url" ${cap.output === "url" ? "selected" : ""}>url</option>
-              <option value="b64" ${cap.output === "b64" ? "selected" : ""}>b64</option></select>
-          </div>
-        </div>
-      </div>`;
+      capsBtn = `<button type="button" class="mcapsbtn" title="图像能力设置：参考图传法 / 尺寸与质量 / 出图张数 / 输出形态（点击弹窗配置）" onclick="openCapsModal('${esc(m)}')">⚙ 图像能力${(S.editCaps[m]) ? " ✓" : ""}</button>`;
     }
     return `<div class="mrow" data-model="${esc(m)}">
       <button class="mdel" title="删除这个模型（连同其价格规则绑定）" onclick="delModel('${esc(m)}')">×</button>
       <div class="mbody">
         <div class="mmain">
           <span class="mono mname" title="${esc(m)}">${esc(m)}</span>
+          ${capsBtn}
           <select class="mkd" title="模型类型：选生成类/embedding 后走 /v1/images /v1/videos /v1/audio /v1/embeddings 端点转发（chat 端点会 400 指路）" onchange="kindChanged(this)">${kopts}</select>
           <input class="mal" placeholder="别名（可选）" value="${esc(S.editAlias[m] || "")}" onchange="aliasChanged(this)"/>
           <input class="mctx" type="number" min="1" step="1" inputmode="numeric" placeholder="${ctxPh}" value="${esc(S.editCtx[m] != null ? S.editCtx[m] : "")}"
@@ -2058,7 +2038,6 @@ function renderModelReasoning(){
           <select class="mrs" ${k ? "disabled" : ""} onchange="syncRowField(this)">${opts}</select>
           <select class="mrf" ${k ? "disabled" : ""} onchange="previewOffRow(this)" title="悬停查看自动解析结果（= 实发字段）" style="visibility:${pol === "off" ? "visible" : "hidden"}">${fopts}</select>
         </div>
-        ${capsHtml}
       </div>
     </div>`;
   }).join("");
@@ -2067,21 +2046,66 @@ function renderModelReasoning(){
   document.querySelectorAll("#f_modelrows .mrow").forEach(row => {
     if(row.querySelector(".mrf") && row.querySelector(".mrs").value === "off") previewOffRow(row.querySelector(".mrf"));
   });
-  // v2.2.10 R245：图像能力输入区 / 视觉输入开关——委托 change（输入区控件不逐个接线）
-  document.querySelectorAll("#f_modelrows .mcaps").forEach(el => {
-    if(!el._r245bound){ el._r245bound = true;
-      el.addEventListener("change", () => capsChanged(el.closest(".mrow"))); }
-  });
 }
 
-/* v2.2.10 R245 → R248/R249：图像能力描述符——行内输入区收进 S.editCaps（裸模型名 -> caps 对象，仅改过的行有条目）。
+/* v2.2.10 R245 → R248/R249 → R252：图像能力描述符——收进 S.editCaps（裸模型名 -> caps 对象，仅改过的模型有条目）。
    保存时随 extra.model_image_caps 提交（R248 起 model_vision_input 机制取消：chat 模型附图默认支持，
-   且保存时自动清掉旧数据里残留的 model_vision_input）。 */
-function capsChanged(row){
-  if(!row) return;
-  const m = row.dataset.model;
-  const caps = row.querySelector(".mcaps");
-  if(!caps) return;
+   且保存时自动清掉旧数据里残留的 model_vision_input）。
+   R252：表单从模型行内联整块 → 「⚙ 图像能力」按钮 + #capsModal 弹窗（capsFormHtml 生成同一份三行栅格），
+   收集/保存机制不变（collectCaps → S.editCaps）。 */
+function capsFormHtml(m){
+  const cap = S.editCaps[m] || {};
+  const _fns = cap.fns || ["t2i"];
+  const _ii = cap.input_images || {};
+  const _sz = cap.size || {};
+  const _st = _ii.style || "none";
+  const _pm = cap.params || [];
+  return `<div class="mcaps" data-model="${esc(m)}">
+    <div class="mcrow">
+      <span class="mcx">功能与参考图</span>
+      <div class="mcctl">
+        <label class="mck"><input type="checkbox" class="mc_fnt2i" ${_fns.indexOf("t2i") >= 0 ? "checked" : ""}/> 文生图</label>
+        <label class="mck"><input type="checkbox" class="mc_fne" ${_fns.indexOf("edit") >= 0 ? "checked" : ""}/> 图生图</label>
+        <span class="mclab">参考图传法</span>
+        <select class="mc_style" title="参考图（图生图）传法：无 = 该模型只出文生图；内联 = 参考图挂在 /v1/images 请求体（字段名在右）；edits 端点 = 走 /v1/images/edits（JSON images 字段，如商汤）" onchange="mcStyleToggle(this)">
+          <option value="none" ${_st === "none" ? "selected" : ""}>无（仅文生图）</option>
+          <option value="inline" ${_st === "inline" ? "selected" : ""}>内联本端点</option>
+          <option value="edits" ${_st === "edits" ? "selected" : ""}>edits 端点</option></select>
+        <span class="mc_fieldwrap" style="${_st === "inline" ? "" : "display:none"}">
+          <input class="mc_field" type="text" placeholder="字段名（image）" value="${esc(_ii.field || "")}" title="内联参考图在 /v1/images 请求体顶格的字段名（Agnes 为 image；留空默认 image）"/>
+        </span>
+        <span class="mclab">至多</span><input class="mc_max" type="number" min="1" max="9" value="${esc(_ii.max != null ? _ii.max : 3)}"/> <span class="mcunit">张</span>
+      </div>
+    </div>
+    <div class="mcrow">
+      <span class="mcx">尺寸与质量</span>
+      <div class="mcctl">
+        <select class="mc_szstyle" title="尺寸体系：上游默认 = 不给尺寸选择；档位 = 1K/2K/3K/4K 类；精确值 = WxH">
+          <option value="" ${(_sz.style || "") === "" ? "selected" : ""}>上游默认</option>
+          <option value="tiers" ${_sz.style === "tiers" ? "selected" : ""}>档位</option>
+          <option value="exact" ${_sz.style === "exact" ? "selected" : ""}>精确值</option></select>
+        <input class="mc_szval" type="text" placeholder="尺寸选项（1K,2K,4K 或 1024x1024,768x1664）" value="${esc(_sz.values || "")}" title="逗号分隔的尺寸可选值（档位选「1K,2K,…」；精确值选「1024x1024,768x1664,…」；留空 = 不给尺寸选择）"/>
+        <input class="mc_ratio" type="text" placeholder="比例（1:1,16:9,…）" value="${esc(_sz.ratios || "")}" title="逗号分隔的比例可选值（留空 = 不给比例选择）"/>
+        <input class="mc_qual" type="text" placeholder="质量（standard,hd）" value="${esc(cap.quality || "")}" title="逗号分隔的质量选项（留空 = 不显示质量选择）"/>
+      </div>
+    </div>
+    <div class="mcrow">
+      <span class="mcx">出图与输出</span>
+      <div class="mcctl">
+        <span class="mclab">至多</span><input class="mc_nmax" type="number" min="1" max="8" value="${esc(cap.n_max != null ? cap.n_max : 4)}"/> <span class="mcunit">张</span>
+        <label class="mck"><input type="checkbox" class="mc_p_wm" ${_pm.indexOf("watermark") >= 0 ? "checked" : ""}/> 水印</label>
+        <label class="mck"><input type="checkbox" class="mc_p_seed" ${_pm.indexOf("seed") >= 0 ? "checked" : ""}/> seed</label>
+        <label class="mck"><input type="checkbox" class="mc_p_neg" ${_pm.indexOf("negative_prompt") >= 0 ? "checked" : ""}/> 负面提示</label>
+        <select class="mc_out" title="输出形态：自动 = url / b64 都兼容（demo 页自动识别）">
+          <option value="" ${(cap.output || "") === "" ? "selected" : ""}>自动</option>
+          <option value="url" ${cap.output === "url" ? "selected" : ""}>url</option>
+          <option value="b64" ${cap.output === "b64" ? "selected" : ""}>b64</option></select>
+      </div>
+    </div>
+  </div>`;
+}
+function collectCaps(caps, m){
+  if(!caps || !m) return;
   const q = sel => caps.querySelector(sel);
   const fns = [];
   if(q(".mc_fnt2i").checked) fns.push("t2i");
@@ -2111,14 +2135,59 @@ function capsChanged(row){
   const out = q(".mc_out").value;
   if(out) obj.output = out;
   S.editCaps[m] = obj;
+  refreshCapsBtn(m);
 }
+/* 兼容旧调用面（行内委托时代传入 .mrow）：现在弹窗内直接传 .mcaps + 模型名 */
+function capsChanged(rowOrCaps){
+  if(!rowOrCaps) return;
+  if(rowOrCaps.classList && rowOrCaps.classList.contains("mcaps")){
+    collectCaps(rowOrCaps, rowOrCaps.dataset.model);
+  } else if(rowOrCaps.dataset){
+    collectCaps(rowOrCaps.querySelector(".mcaps"), rowOrCaps.dataset.model);
+  }
+}
+/* v2.2.10 R252：图像能力配置弹窗（#capsModal）——模型行「⚙ 图像能力」按钮打开；
+   打开即渲染 capsFormHtml，change 实时收集进 S.editCaps；关闭时刷新该行按钮的 ✓ 标 */
+let _capsOpenModel = "";
+function openCapsModal(m){
+  const modal = $("#capsModal"), body = $("#capsBody");
+  if(!modal || !body) return;
+  _capsOpenModel = m;
+  $("#capsTitle").textContent = "图像能力 · " + m;
+  body.innerHTML = capsFormHtml(m);
+  const caps = body.querySelector(".mcaps");
+  if(caps && !caps._r252bound){
+    caps._r252bound = true;
+    caps.addEventListener("change", () => collectCaps(caps, m));
+  }
+  modal.hidden = false;
+}
+function closeCapsModal(){
+  const modal = $("#capsModal");
+  if(!modal || modal.hidden) return;
+  collectCaps($("#capsBody") .querySelector(".mcaps"), _capsOpenModel);   // 收尾收集
+  modal.hidden = true;
+  _capsOpenModel = "";
+}
+/* 模型行按钮的 ✓ 标 = 该模型 S.editCaps 已有条目（配置过） */
+function refreshCapsBtn(m){
+  const row = document.querySelector('#f_modelrows .mrow[data-model="' + m + '"]');
+  if(!row) return;
+  const btn = row.querySelector(".mcapsbtn");
+  if(btn) btn.textContent = "⚙ 图像能力" + (S.editCaps[m] ? " ✓" : "");
+}
+document.addEventListener("keydown", e => {
+  if(e.key === "Escape" && !$("#capsModal").hidden) closeCapsModal();
+});
 
-/* v2.2.10 R249：参考图传法 = 内联本端点 时显出「字段名」输入框（其它选法隐藏，不收集其值） */
+/* v2.2.10 R249：参考图传法 = 内联本端点 时显出「字段名」输入框（其它选法隐藏，不收集其值）；
+   R252 起表单在弹窗内——按 .mcaps 就近找模型名收集 */
 function mcStyleToggle(sel){
   const caps = sel.closest(".mcaps");
+  if(!caps) return;
   const wrap = caps.querySelector(".mc_fieldwrap");
   if(wrap) wrap.style.display = (sel.value === "inline") ? "" : "none";
-  capsChanged(sel.closest(".mrow"));
+  collectCaps(caps, caps.dataset.model);
 }
 
 /* 「关闭思考」解析预览：结果写进「关闭写法」下拉框的 title（悬停显示），不占版面。

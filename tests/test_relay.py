@@ -8981,3 +8981,29 @@ def test_r251_image_page_magic_preflight_and_keyless_curl(client):
         assert anchor in page, f"image.html 缺 R251 锚点: {anchor}"
     # 负向断言：curl 命令不再拼页内明文 key（R250 旧形 `"Bea" + "rer " + k` 撤钩）
     assert '("Bea" + "rer " + k)' not in page, "image.html R251 后 curl 不应再拼明文 key"
+
+
+# ---------------------------------------------------------------- v2.2.10 R252 控制台图像能力配置弹窗化（行内整块 → 按钮 + 弹窗）
+def test_r252_console_image_caps_modal(client):
+    """v2.2.10 R252（用户定案：界面整洁）：编辑平台弹窗的模型行不再内联铺开「图像能力」三行栅格
+    整块，改为「模型类型」选项前的「⚙ 图像能力」按钮（已配过带 ✓ 标）→ 点击弹出 #capsModal
+    二级弹窗（capsFormHtml 生成同一份 R249 栅格，change 实时收集进 S.editCaps，保存随
+    extra.model_image_caps 提交，机制不变；Esc/遮罩/× 关闭，关闭即刷新该行 ✓ 标）。
+    锚点全落 app/static/index.html。"""
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    page = (root / "app" / "static" / "index.html").read_text(encoding="utf-8")
+    for anchor in (
+            "v2.2.10 R252",                        # 页面来源标注
+            'id="capsModal"', 'id="capsBody"', 'id="capsTitle"',   # 弹窗 DOM
+            "openCapsModal", "closeCapsModal",    # 开/关
+            "capsFormHtml", "collectCaps",        # 表单生成 / 收集
+            "mcapsbtn", "⚙ 图像能力",             # 行内按钮（模型类型选项前）
+            "refreshCapsBtn",                      # 关闭后刷新 ✓ 标
+            # R249 栅格表单随弹窗化仍在（移进 capsFormHtml）
+            "功能与参考图", "尺寸与质量", "出图与输出", "mcStyleToggle",
+            "grid-template-columns:64px 1fr",
+    ):
+        assert anchor in page, f"index.html 缺 R252 锚点: {anchor}"
+    # 负向断言：行内整块模板变量 capsHtml 撤净（表单只在弹窗内渲染，模型行 HTML 不含 .mcaps）
+    assert "capsHtml" not in page, "index.html R252 后模型行不应再内联 capsHtml"
