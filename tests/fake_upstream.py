@@ -174,6 +174,12 @@ async def chat(request: Request):
     if mname.startswith("m-slow3"):
         import asyncio as _aio
         await _aio.sleep(3.0)
+    # v2.2.9 R242 慢首字心跳回归：m-hbfail 先睡 0.9s 再回 400（上游响应头晚于心跳间隔才到 → 先心跳后错误帧）
+    if mname.startswith("m-hbfail"):
+        import asyncio as _aio
+        await _aio.sleep(0.9)
+        return JSONResponse(status_code=400, content={
+            "error": {"message": "fake slow fail", "type": "invalid_request_error"}})
     # 慢模型：探测取消测试用（每次调用睡 0.8s，让「停止探测」有可观察的截断效果）
     if mname.startswith("m-slow"):
         import asyncio as _aio

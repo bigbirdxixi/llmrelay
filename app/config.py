@@ -33,6 +33,24 @@ STARTED_AT = time.time()
 CONNECT_TIMEOUT_S = float(os.getenv("RELAY_CONNECT_TIMEOUT", "20"))
 READ_TIMEOUT_S = float(os.getenv("RELAY_READ_TIMEOUT", "600"))
 
+# v2.2.9 R242：流式请求「等上游首字节」期间，每 N 秒往客户端写一行 SSE 注释心跳（": keepalive\n\n"）。
+# 上游响应头超过 N 秒还没回时，relay 不再干等：先把 200 响应头交给客户端，等首字期间周期心跳——
+# 防 Cloudflare 524（边缘 ~100s 收不到源站字节即断连接，见生产 aborted 归因）与中间代理 idle 超时。
+# SSE 规范里冒号开头的行是注释，OpenAI / Anthropic SDK 解析时自动跳过。0 = 关闭（恢复旧行为）。
+# 注意：docker-compose 用 ${RELAY_SSE_HEARTBEAT_S:-} 透传，空串必须按「没设」处理（同 get_base_path）。
+def _env_float(name: str, default: float) -> float:
+    raw = (os.getenv(name) or "").strip()
+    if not raw:
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        logging.getLogger("relay").warning("%s 不是数字（%r），用缺省 %s", name, raw, default)
+        return default
+
+
+SSE_HEARTBEAT_S = _env_float("RELAY_SSE_HEARTBEAT_S", 60.0)
+
 ANTHROPIC_VERSION = "2023-06-01"
 DEFAULT_MAX_TOKENS = int(os.getenv("RELAY_DEFAULT_MAX_TOKENS", "8192"))
 

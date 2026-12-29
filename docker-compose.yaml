@@ -55,6 +55,11 @@ services:
       # 注意：compose 不整注 .env，本行（environment 透传）缺了容器就收不到该变量。
       RELAY_DEMO: ${RELAY_DEMO:-}
 
+      # ---- 流式「等上游首字节」SSE 注释心跳（v2.2.9 R242；缺省 60s，0 = 关闭）----
+      # 上游响应头超过该间隔才回时，relay 先发 200 响应头并每 N 秒写一行 ": keepalive" 注释，
+      # 避开 Cloudflare 边缘 ~100s 收不到源站字节即 524 的阈值（空串 = 缺省 60，见 config.py）。
+      RELAY_SSE_HEARTBEAT_S: ${RELAY_SSE_HEARTBEAT_S:-}
+
 
       # ---- 直接对外 HTTPS（不挂反代时才用；挂反代时留空）----
       # RELAY_SSL_CERTFILE: /app/config/certs/fullchain.pem

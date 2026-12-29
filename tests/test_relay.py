@@ -8474,3 +8474,79 @@ def test_r236_overview_health(client, hdr, upstream_port):
     finally:
         reg._cooldown.pop(("r236p", 0), None)
         client.delete("/api/providers/r236p", headers=hdr)
+
+
+# ---------------------------------------------------------------- R242 首字前 SSE 注释心跳（v2.2.9）
+def test_r242_slow_first_byte_sse_heartbeat(client, hdr, upstream_port, monkeypatch):
+    """R242：上游响应头晚于心跳间隔才回（m-slow3 睡 3s）→ relay 先回 200 响应头，
+    等首字期间每 N 秒一行 SSE 注释 ": keepalive"，上游首字到达后照常透传（心跳不进正文，ok 日志照记）。"""
+    import time
+    from app import gateway as gw
+    p = client.post("/api/providers", headers=hdr, json={
+        "platform": "r242plat", "name": "R242 heartbeat fake", "type": "openai",
+        "base_url": f"http://127.0.0.1:{upstream_port}/v1", "api_keys": ["pk"],
+        "models": ["m-slow3"]})
+    assert p.status_code == 200, p.text
+    monkeypatch.setattr(gw, "SSE_HEARTBEAT_S", 0.4)
+    try:
+        t0 = time.perf_counter()
+        with client.stream("POST", "/v1/chat/completions", headers=hdr, json={
+                "model": "r242plat/m-slow3", "stream": True,
+                "messages": [{"role": "user", "content": "hi"}]}) as r:
+            assert r.status_code == 200
+            lines = list(r.iter_lines())
+        elapsed = time.perf_counter() - t0
+        assert lines.count(": keepalive") >= 2, f"慢首字期间应周期心跳: {lines[:8]}"
+        assert lines[0] == ": keepalive", f"心跳须在首字之前: {lines[:4]}"
+        events = sse_parse(lines)
+        datas = [d for _, d in events]
+        assert datas[-1] == "[DONE]"
+        text = "".join((ch.get("delta") or {}).get("content") or ""
+                       for d in datas[:-1] for ch in (json.loads(d).get("choices") or []))
+        assert text == "hello from fake"
+        rows = [x for x in client.app.state.store.recent(10)
+                if x.get("model") == "m-slow3" and x.get("status") == "ok"]
+        assert rows, "心跳后正常完成应记 ok 日志"
+        assert rows[0]["ttft_ms"] >= 2500, rows[0]
+        assert elapsed >= 2.5
+    finally:
+        client.delete("/api/providers/r242plat", headers=hdr)
+
+
+def test_r242_slow_first_byte_upstream_error_frame(client, hdr, upstream_port, monkeypatch):
+    """R242：进心跳模式后上游才失败（m-hbfail 睡 0.9s 回 400）→ 已发出的 200 SSE 里回错误帧
+    （{"error": {code: upstream_error}}），请求日志记 error + 上游状态码 400。"""
+    from app import gateway as gw
+    p = client.post("/api/providers", headers=hdr, json={
+        "platform": "r242err", "name": "R242 heartbeat err fake", "type": "openai",
+        "base_url": f"http://127.0.0.1:{upstream_port}/v1", "api_keys": ["pk"],
+        "models": ["m-hbfail"]})
+    assert p.status_code == 200, p.text
+    monkeypatch.setattr(gw, "SSE_HEARTBEAT_S", 0.25)
+    try:
+        r = client.post("/v1/chat/completions", headers=hdr, json={
+            "model": "r242err/m-hbfail", "stream": True,
+            "messages": [{"role": "user", "content": "hi"}]})
+        assert r.status_code == 200, "响应头已在心跳前发出 → HTTP 层恒 200"
+        body = r.text
+        assert ": keepalive" in body, body[:200]
+        assert "fake slow fail" in body and "upstream_error" in body, body[:400]
+        rows = [x for x in client.app.state.store.recent(10)
+                if x.get("model") == "m-hbfail" and x.get("status") == "error"]
+        assert rows and rows[0]["http_status"] == 400, rows
+    finally:
+        client.delete("/api/providers/r242err", headers=hdr)
+
+
+def test_r242_fast_path_no_heartbeat(client, hdr):
+    """R242：上游在心跳间隔内就回（fake-gpt）→ 走旧路径，流里没有任何 ": keepalive" 注释。"""
+    r = client.post("/v1/chat/completions", headers=hdr, json={
+        "model": "fake/fake-gpt", "stream": True,
+        "messages": [{"role": "user", "content": "hi"}]})
+    assert r.status_code == 200, r.text
+    assert ": keepalive" not in r.text
+    datas = [d for _, d in sse_parse(r.text.splitlines())]
+    assert datas[-1] == "[DONE]"
+    text = "".join((ch.get("delta") or {}).get("content") or ""
+                   for d in datas[:-1] for ch in (json.loads(d).get("choices") or []))
+    assert text == "hello from fake"

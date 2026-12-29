@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from . import config
 from . import translate as T
 from . import pricing as P
-from .config import ANTHROPIC_VERSION, CONNECT_TIMEOUT_S, VERSION
+from .config import ANTHROPIC_VERSION, CONNECT_TIMEOUT_S, SSE_HEARTBEAT_S, VERSION
 from . import reasoning as R
 from .registry import Registry, Upstream
 from .storage import Store
@@ -57,6 +57,9 @@ SSE_HEADERS = {
     "x-accel-buffering": "no",
     "connection": "keep-alive",
 }
+
+# v2.2.9 R242：等上游首字节期间的行内 SSE 注释心跳（冒号开头 = SSE 注释，SDK 解析自动跳过）
+SSE_KEEPALIVE = ": keepalive\n\n"
 
 log = logging.getLogger("relay.upstream")
 
@@ -592,10 +595,25 @@ class Gateway:
             gbn = stream and bool(gbn_cfg)
         gbn_window = max(1, min(int(upstream.extra.get("gbn_window") or 3), 5))
         gbn_idle = float(upstream.extra.get("stream_idle_timeout") or 90.0)
+        resp: "httpx.Response | None" = None
+        pending: "asyncio.Task | None" = None
         try:
             send_timeout = httpx.Timeout(gbn_idle, connect=CONNECT_TIMEOUT_S) if gbn else None
-            resp = await self.send(reg, upstream, url, payload, stream=stream,
-                                   timeout=send_timeout)
+            hb = SSE_HEARTBEAT_S if stream else 0.0
+            if hb > 0:
+                # v2.2.9 R242：等上游响应头不过度久等——超过 hb 秒还没回，就把响应头先交给客户端，
+                # 进入「首字前 SSE 注释心跳」模式（见 _streaming_response 的 pending 分支），
+                # 避免 Cloudflare 524（边缘 ~100s 收不到源站字节即断）与中间代理 idle 超时。
+                # hb 内就回 → 走 done 分支，与旧行为完全一致（含错误码 / 聚合 failover）。
+                pending = asyncio.create_task(self.send(
+                    reg, upstream, url, payload, stream=stream, timeout=send_timeout))
+                done, _ = await asyncio.wait({pending}, timeout=hb)
+                if done:
+                    resp = pending.result()     # UpstreamError → 下面 except（原语义）
+                    pending = None
+            else:
+                resp = await self.send(reg, upstream, url, payload, stream=stream,
+                                       timeout=send_timeout)
         except UpstreamError as exc:
             log.warning("上游错误 [%s] HTTP %s: %s", upstream.platform, exc.status, exc.message()[:300])
             self.record(
@@ -612,16 +630,25 @@ class Gateway:
                 raise
             return error_response(in_fmt, exc.status if exc.status >= 400 else 502,
                                   f"[{upstream.platform}] {exc.message()}", "upstream_error")
+        except BaseException:
+            # 心跳等待期间被取消（客户端断开等）：把还在飞的上游请求一起取消，别留孤儿任务
+            if pending is not None and not pending.done():
+                pending.cancel()
+                with contextlib.suppress(BaseException):
+                    await pending
+            raise
 
         if stream:
             return self._streaming_response(
-                resp=resp, reg=reg, upstream=upstream, url=url, payload=payload,
+                resp=resp, pending=pending, reg=reg, upstream=upstream, url=url, payload=payload,
                 in_fmt=in_fmt, out_fmt=out_fmt, up_model=up_model, client_model=client_model,
                 request_id=request_id, started_at=started_at, est_prompt=est_prompt,
                 body=body, policy=policy, client_ip=client_ip, user_id=user_id,
                 client=client, dkey_id=dkey_id, gbn=gbn, gbn_window=gbn_window,
                 gbn_idle=gbn_idle,
             )
+        if resp is None:     # 非流式不会走 pending 分支；兜底防 None
+            return error_response(in_fmt, 502, f"[{upstream.platform}] 上游无响应", "upstream_error")
         return await self._json_response(
             resp=resp, in_fmt=in_fmt, out_fmt=out_fmt, upstream=upstream,
             up_model=up_model, client_model=client_model, request_id=request_id,
@@ -750,7 +777,9 @@ class Gateway:
             bridge = T.OpenAIToAnthropicStream(client_model, est_input_tokens=est_prompt)
         return bridge
 
-    def _streaming_response(self, *, resp: httpx.Response, reg, upstream: Upstream,
+    def _streaming_response(self, *, resp: "httpx.Response | None",
+                            pending: "asyncio.Task | None" = None,
+                            reg, upstream: Upstream,
                             url: str, payload: dict, in_fmt: str, out_fmt: str,
                             up_model: str, client_model: str,
                             request_id: str, started_at: float, est_prompt: int,
@@ -759,6 +788,8 @@ class Gateway:
                             client: str = "", dkey_id: int | None = None,
                             gbn: bool = False, gbn_window: int = 1,
                             gbn_idle: float = 90.0):
+        """resp 为上游响应（常规路径）；v2.2.9 R242 慢首字时 resp=None、pending=还在飞的上游
+        send 任务——此时先在 gen() 里发 SSE 注释心跳，等 resp 到手再走同一套流式透传。"""
         gw = self
 
         def _usage_or_estimated(br) -> T.Usage:
@@ -795,6 +826,67 @@ class Gateway:
             )
 
         async def gen() -> AsyncIterator[str]:
+            nonlocal resp
+            if resp is None:
+                # v2.2.9 R242：上游响应头超过 SSE_HEARTBEAT_S 才回——响应头已先发给客户端，
+                # 这里在等首字期间每 SSE_HEARTBEAT_S 秒吐一行 SSE 注释心跳（保活 CF 边缘/代理/客户端）。
+                hb = max(0.05, SSE_HEARTBEAT_S)
+                assert pending is not None
+                recorded = False
+                try:
+                    while resp is None:
+                        done, _ = await asyncio.wait({pending}, timeout=hb)
+                        if not done:
+                            yield SSE_KEEPALIVE
+                            continue
+                        try:
+                            resp = pending.result()
+                        except UpstreamError as exc:
+                            log.warning("慢首字上游错误 [%s] HTTP %s: %s",
+                                        upstream.platform, exc.status, exc.message()[:300])
+                            msg = f"[{upstream.platform}] {exc.message()[:300]}"
+                            if in_fmt == "anthropic":
+                                frame = T.sse_frame(json.dumps(
+                                    {"type": "error",
+                                     "error": {"type": "api_error", "message": msg}},
+                                    ensure_ascii=False), event="error")
+                            else:
+                                frame = T.sse_frame(json.dumps(
+                                    {"error": {"message": msg, "type": "api_error",
+                                               "code": "upstream_error"}},
+                                    ensure_ascii=False))
+                            gw.record(
+                                request_id=request_id, platform=upstream.platform, model=up_model,
+                                model_alias=client_model, in_format=in_fmt, stream=True,
+                                status="error", http_status=exc.status, error=exc.message(),
+                                latency_ms=int((time.perf_counter() - started_at) * 1000),
+                                client_ip=client_ip, reasoning_policy=policy,
+                                key_hint=getattr(exc, "key_hint", ""),
+                                user_id=user_id, client=client or "master", dkey_id=dkey_id,
+                            )
+                            recorded = True
+                            yield frame
+                            return
+                except (asyncio.CancelledError, GeneratorExit):
+                    # 下游在首字节前就断开：取消还在飞的上游请求，记 aborted（同流中断口径：估算输入照计）
+                    if pending is not None and not pending.done():
+                        pending.cancel()
+                        with contextlib.suppress(BaseException):
+                            await pending
+                    if not recorded:
+                        elapsed_ms = int((time.perf_counter() - started_at) * 1000)
+                        gw.record(
+                            request_id=request_id, platform=upstream.platform, model=up_model,
+                            model_alias=client_model, in_format=in_fmt, stream=True,
+                            status="aborted", http_status=200, error="",
+                            latency_ms=elapsed_ms, ttft_ms=elapsed_ms,
+                            prompt_tokens=est_prompt, completion_tokens=0,
+                            total_tokens=est_prompt, estimated=True,
+                            client_ip=client_ip, reasoning_policy=policy,
+                            user_id=user_id, client=client, dkey_id=dkey_id,
+                        )
+                    raise
+            assert resp is not None
             if gbn:
                 # ---- GBN 窗口重传：整包缓冲，成功才转发；窗口耗尽才报错 ----
                 attempt = 0

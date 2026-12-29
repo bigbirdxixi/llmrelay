@@ -34,7 +34,16 @@
 **R241 宽屏布局**：`main{max-width:1280px}` 未居中（生产 1440 宽下右侧空 ~170px）→ `max-width:1440px;margin:0 auto`；新增 `.statusbar/.hchip/.delt/th.sortable/.pctcell/.unanchor/.donutchips/.split.tr` 样式
 
 - 改动面：`app/storage.py`（`summary` ×2 SQL 加 cost/aborted；`period` 抽出 `_calc` + `compare` 的 `prev` 分支 + `aborted`/`success_rate` 口径）、`app/admin.py`（`_health_summary` + overview 两分支带 `health`；`stats_period` 收 `compare`）、`app/static/index.html`（格式化函数、图表、概览与用量页渲染、交互函数）、`docs/DEEP_DIVE.md`（API 表同步）、`tests/test_relay.py`（R218 锚点同步 + 新增 R230–R241 用例）
-- 回归测试：`test_r230_r241_frontend_anchors`（R230–R241 前端锚点 + 旧 7 卡「累计 tokens」负断言 + 四列可排序锚点）、`test_r233_summary_cost_and_aborted`（summary 行 cost/aborted/errors 口径 + dkey 分支）、`test_r234_period_aborted_and_success_rate`（成功率 = ok/(ok+error)、全 aborted 兜底 1.0）、`test_r235_period_compare_prev`（today→昨日同时段 / 滚动区间 → 前一等长窗口 / 日历区间 → 前一同长区间；无 compare 无 prev 键）、`test_r236_overview_health`（health 字段齐全 + 低余额 / 扣成负数 / 上游 401 冷却各 +1）；hermetic 全量 209 过 + 7 PG skip（N=216）
+- 回归测试：`test_r230_r241_frontend_anchors`（R230–R241 前端锚点 + 旧 7 卡「累计 tokens」负断言 + 四列可排序锚点）、`test_r233_summary_cost_and_aborted`（summary 行 cost/aborted/errors 口径 + dkey 分支）、`test_r234_period_aborted_and_success_rate`（成功率 = ok/(ok+error)、全 aborted 兜底 1.0）、`test_r235_period_compare_prev`（today→昨日同时段 / 滚动区间 → 前一等长窗口 / 日历区间 → 前一同长区间；无 compare 无 prev 键）、`test_r236_overview_health`（health 字段齐全 + 低余额 / 扣成负数 / 上游 401 冷却各 +1）；hermetic 全量 212 过 + 7 PG skip（N=219）
+
+### 改动：流式「等上游首字节」期间 SSE 注释心跳（防 Cloudflare 524 掐断）（R242）
+
+- 根因（生产现场）：生产走 Cloudflare 代理，Hermes 流式请求聚合模型 `egg-reason` → 路由到 `sensenova/deepseek-flash`（输入 ~13 万 tokens），商汤 188s 才回首字；**Cloudflare 边缘 ~100s（实测 125s）等不到源站字节直接回 524 并断连接**（客户端日志 `Error code: 524 ... Error 524: A timeout occurred`、nginx 记 499 client closed request），relay 等到 188s 首字写回失败才记 `aborted`（ttft=latency=188s、estimated 输入照计 ¥0.0459）。nginx / Hermes 侧调超时都解不了：生产 nginx 已 `proxy_read_timeout 600s` 且无 504，100s 计时器在 CF 边缘（Free/Pro/Business 不可调），nginx 也不能替源站造字节
+- 现语义：`app/config.py` 新增 `SSE_HEARTBEAT_S`（env `RELAY_SSE_HEARTBEAT_S`，缺省 60s；空串按没设、非数字告警回落；0 = 关闭）；流式请求等上游响应头超过该间隔 → `_relay_impl` 不再干等：先把 200 响应头交给客户端（`StreamingResponse`），`_streaming_response` 的 `gen()` 在等首字期间每 N 秒 yield 一行 SSE 注释 `: keepalive\n\n`（冒号开头 = SSE 规范注释行，OpenAI / Anthropic SDK 解析自动跳过）；上游响应头在间隔内到达 → 走原路径（HTTP 状态码 / `error_response` / 聚合 failover / GBN 全部不变，零回归）
+- 边界：进心跳模式后上游才失败 → 已发出的 200 SSE 里补错误帧（openai 形 `{"error": {message, type: "api_error", code: "upstream_error"}}`；anthropic 形 `event: error` + `{"type": "error", ...}`），请求日志记 `error` + 上游状态码；该慢路径不再做聚合条目 failover（响应头已发出，无法换条目/改状态码）；下游在首字前断开 → 取消还在飞的上游 send 任务并记 `aborted`（http 200、ttft=latency、估算输入照计）
+- 配置：`docker-compose.yaml` 新增 `RELAY_SSE_HEARTBEAT_S` 透传行（空串 = 缺省 60）、`.env.example` 说明行；间隔须 < 100s（CF 阈值），缺省 60 留 40s 余量
+- 改动面：`app/config.py`（`SSE_HEARTBEAT_S` + `_env_float`）、`app/gateway.py`（`SSE_KEEPALIVE`、`_relay_impl` 限时等响应头 + 取消兜底、`_streaming_response(resp=None, pending=…)` 心跳分支）、`docker-compose.yaml`、`.env.example`、`tests/fake_upstream.py`（`m-hbfail` 睡 0.9s 后 400）、`tests/test_relay.py`、`docs/DEEP_DIVE.md`
+- 回归测试 R242（`test_r242_slow_first_byte_sse_heartbeat`：m-slow3 睡 3s + 心跳 0.4s → 首字前 ≥2 行 `: keepalive`、随后正常流到 `[DONE]`、ok 日志 ttft≥2.5s；`test_r242_slow_first_byte_upstream_error_frame`：m-hbfail 睡 0.9s 回 400 → 200 SSE 含心跳 + `upstream_error` 错误帧、日志 error/400；`test_r242_fast_path_no_heartbeat`：快路径无 keepalive），hermetic 全量 212 过 + 7 PG skip（N=219）
 
 ## [2.2.8] - 2026-12-25
 

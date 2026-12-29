@@ -234,6 +234,11 @@ ollama（`ollama.com/v1`）实测接受 `reasoning_effort:"none"`，正常返回
 - **Anthropic 的 input_tokens 不含缓存**：`总输入 = input_tokens + cache_read + cache_creation`，
   折算成 OpenAI 口径的 `prompt_tokens`，另外单独记缓存命中。
 - **Anthropic 要求 `max_tokens` 必填**、消息必须 user/assistant 交替 —— 转换时补默认值并合并同角色消息。
+- **慢首字期间 SSE 注释心跳（v2.2.9 R242）**：上游响应头超过 `RELAY_SSE_HEARTBEAT_S`（缺省 60s，0 关）还没回时不再干等——
+  先回 200 响应头（`StreamingResponse`），等首字期间每 N 秒 yield 一行 SSE 注释 `: keepalive\n\n`
+  （冒号开头 = SSE 规范注释行，各家 SDK 跳过），防 Cloudflare 边缘 ~100s 收不到字节即 524 断连接（及中间代理 idle 超时）；
+  间隔内就回 → 走旧路径（状态码 / `error_response` / 聚合 failover / GBN 不变）。代价：进了心跳模式才失败的上游错误
+  只能以 SSE 错误帧收尾（HTTP 已 200，不再做聚合 failover），下游首字前断开则取消在飞的上游请求并记 `aborted`。
 - **httpx 流式响应必须 `aclose()`**：在生成器的 `finally` 里收尾，客户端断开也不漏连接。
 - **只有在上游还没开始回内容前才能重试**：一旦有字节发给客户端，换 key 重试会造成重复输出。
 - **生成类端点透传（v2.0.0；embedding 支持 v2.0.2）**：`/v1/images` / `/v1/videos` / `/v1/audio`（TTS 走 JSON 体、转写走 multipart）/ `/v1/embeddings`
