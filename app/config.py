@@ -54,7 +54,7 @@ SSE_HEARTBEAT_S = _env_float("RELAY_SSE_HEARTBEAT_S", 60.0)
 ANTHROPIC_VERSION = "2023-06-01"
 DEFAULT_MAX_TOKENS = int(os.getenv("RELAY_DEFAULT_MAX_TOKENS", "8192"))
 
-VERSION = "2.2.9"
+VERSION = "2.2.10"
 
 # ---- 密钥加密（v1.1.0） ----
 # 主密钥 S：32 随机字节。优先读环境变量 RELAY_KEY_SECRET（hex/base64），

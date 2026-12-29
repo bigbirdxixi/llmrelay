@@ -2,6 +2,8 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/)，版本号用 SemVer。
 
+## [2.2.10] - 2026-12-29
+
 ## [2.2.9] - 2026-12-29
 
 ### 概览页 / 用量统计页数据展示优化（R230–R241）
