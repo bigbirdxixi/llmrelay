@@ -35,6 +35,11 @@
 - **切模型 = 新起会话**（`newSession`）：切模型即清空提示词/参考图/URL 框/seed/水印/负面 + 隐藏结果区回空态——旧模型的内容不再带入新模型（同 chat demo「切模型即新会话」体例）；进画布（`enterStudio`）即 `applyCaps` 重渲面板 + 生成 curl。
 回归 `test_r250_image_page_curl_and_new_session`（curl 块/buildBody/renderCurl/newSession 锚点 + generate 内联组装已抽净断言 + R246 既有锚点不破坏）
 
+**R251 image demo 页：参考图 magic 预校验 + curl 命令无明文 key（用户定案，源于商汤 400 实证）**：动机 = 用户实测 sensenova-u1.6-lite 双参考图 400 `invalid images[1].image_url: data URL media type does not match the image content`——第 2 张图文件扩展名与真实内容不符（实际 JPEG 却命名 .png，浏览器 DataURI 声明跟着扩展名走），上游内容嗅探拒绝。改动全在 `app/static/image.html`（零依赖规格不变）：
+- **参考图预校验②**（`sniffImageMagic`，与 R246 10MB 大小预校验同体例）：本地参考图先读前 32 字节嗅真实格式（PNG/JPEG/GIF/WEBP magic），文件声明 mime 与真实不符时**自动纠正 DataURI 的 mime 前缀**并黄字提示（「已自动纠正 data URL 声明类型」）——预校验=先查出并修好，不让错声明烧上游；嗅不出（未知/损坏格式）不拦，交由上游报错可见（demo 验证用途）。
+- **curl 命令永不显明文 key**（用户定案）：Authorization 恒 `<YOUR_API_KEY>` 占位符 + 说明文案（「明文 key 不入命令，运行时替换」）；页面实发请求仍用页内 key（fetch 头运行时拼接，脱敏体例不变）。
+回归 `test_r251_image_page_magic_preflight_and_keyless_curl`（magic 嗅探/纠正提示/占位符锚点 + 明文 key 拼接负向断言）
+
 ## [2.2.9] - 2026-12-29
 
 ### 概览页 / 用量统计页数据展示优化（R230–R241）

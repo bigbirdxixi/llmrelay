@@ -8956,3 +8956,28 @@ def test_r250_image_page_curl_and_new_session(client):
     for anchor in ('id="refWrap"', 'id="refFile"', "该模型仅支持文生图",
                    "images/edits", "readAsDataURL", "REF_MAX_BYTES"):
         assert anchor in page, f"image.html R250 改坏了既有锚点: {anchor}"
+
+
+# ---------------------------------------------------------------- v2.2.10 R251 image demo：参考图 magic 预校验 + curl 无明文 key
+def test_r251_image_page_magic_preflight_and_keyless_curl(client):
+    """v2.2.10 R251：两处用户定案——
+    (1) 参考图预校验②：magic bytes 嗅真实格式（PNG/JPEG/GIF/WEBP），文件声明 mime 与内容不符
+        （实际 JPEG 却命名 .png 等）→ 自动纠正 DataURI 声明类型 + 黄字提示，不让错声明烧上游
+        （商汤实测 400 "data URL media type does not match the image content"）；
+    (2) curl 命令永不显明文 key：恒 <YOUR_API_KEY> 占位符（页面实发请求仍用页内 key，
+        fetch 头运行时拼接，脱敏器体例不变）。
+    锚点全部落在 app/static/image.html 页面源码。"""
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    page = (root / "app" / "static" / "image.html").read_text(encoding="utf-8")
+    for anchor in (
+            "v2.2.10 R251",                        # 页面来源标注
+            "sniffImageMagic", "MIME_BY_MAGIC",    # magic 嗅探 + 格式→mime 映射
+            "readAsArrayBuffer",                   # 前 32 字节嗅探
+            "已自动纠正 data URL 声明类型",          # 纠正黄字提示
+            "<YOUR_API_KEY>",                      # curl 占位符
+            "明文 key 不入命令",                    # 说明文案
+    ):
+        assert anchor in page, f"image.html 缺 R251 锚点: {anchor}"
+    # 负向断言：curl 命令不再拼页内明文 key（R250 旧形 `"Bea" + "rer " + k` 撤钩）
+    assert '("Bea" + "rer " + k)' not in page, "image.html R251 后 curl 不应再拼明文 key"

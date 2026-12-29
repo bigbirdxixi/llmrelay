@@ -13,9 +13,12 @@
   质量 / 出图张数（n_max）/ 附加参数（watermark/seed/negative_prompt）显隐与可选值；
   参考图仅浏览器内存 DataURI / URL 字符串，随请求体透传上游，**不落服务器盘**（客户端 10MB 预校验）。
   v2.2.10 R250（用户定案两点）：① 表单下方折叠区显示**可复制的 curl 调用命令**（buildBody 与 generate 同源，
-  端点随参考图三态自动切换 /images ↔ /images/edits，最少字段规格不变，key 用页内当前 key，本地参考图
+  端点随参考图三态自动切换 /images ↔ /images/edits，最少字段规格不变，本地参考图
   DataURI 截断显示并提示换图片 URL）；② **切模型 = 新起会话**（newSession 清空提示词/参考图/附加参数/
   结果，旧模型内容不带入新模型）。
+  v2.2.10 R251：① 参考图预校验②——magic bytes 嗅真实格式（PNG/JPEG/GIF/WEBP），文件声明 mime 与内容
+  不符时自动纠正 DataURI 声明类型 + 黄字提示（防上游 400 "media type does not match"）；
+  ② curl 命令永不显明文 key（恒 <YOUR_API_KEY> 占位符，页内实发请求仍用页内 key）。
 -->
 <html lang="zh-CN">
 <head>
@@ -255,7 +258,7 @@
         <!-- v2.2.10 R250：curl 调用命令（当前表单态实时同步：端点随参考图三态、字段随 caps 最少规格） -->
         <details class="curlbox" id="curlBox">
           <summary>curl 调用命令（随上方表单实时同步 · 供命令行 / Python / 其他代码调用）</summary>
-          <div class="curlbar"><span>端点随参考图传法自动切换（/images ↔ /images/edits）· 留空参数不进 -d</span>
+          <div class="curlbar"><span>端点随参考图传法自动切换（/images ↔ /images/edits）· 留空参数不进 -d · &lt;YOUR_API_KEY&gt; 为占位符（明文 key 不入命令），运行时替换为你的下游 key</span>
             <button id="btnCopyCurl" type="button">复制</button></div>
           <pre id="curlPre"></pre>
           <div class="curlnote" id="curlNote" hidden></div>
@@ -466,15 +469,48 @@
     if(refs.length >= maxRefs){ hintRefs("该模型参考图至多 " + maxRefs + " 张"); return; }
     refs.push(u); $("refUrl").value = ""; renderRefs(); hintRefs("");
   }
+  // v2.2.10 R251：参考图预校验②——magic bytes 嗅真实图像格式（文件扩展名可能与内容不符，
+  // 如实际 JPEG 却命名 .png：浏览器 DataURI 声明跟着扩展名走 → 上游（如商汤）400
+  // "data URL media type does not match the image content"）。读到声明与真实不符时**自动纠正
+  // DataURI 的 mime 前缀**并黄字提示（预校验=先查出并修好，不让请求带着错声明烧上游）。
+  function sniffImageMagic(u8){
+    if(!u8 || u8.length < 12) return "";
+    const h = n => Array.from(u8.slice(0, n)).map(x => x.toString(16).padStart(2, "0")).join("");
+    const b = i => u8[i];
+    if(h(8) === "89504e470d0a1a0a") return "png";
+    if(h(3) === "ffd8ff") return "jpeg";
+    if(b(0) === 0x47 && b(1) === 0x49 && b(2) === 0x46 && b(3) === 0x38) return "gif";
+    if(b(0) === 0x52 && b(1) === 0x49 && b(2) === 0x46 && b(3) === 0x46 &&
+       b(8) === 0x57 && b(9) === 0x45 && b(10) === 0x42 && b(11) === 0x50) return "webp";
+    return "";
+  }
+  const MIME_BY_MAGIC = { png: "image/png", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
   function addRefFile(file){
     if(file.size > REF_MAX_BYTES){ hintRefs("参考图 " + file.name + " 超过 10MB，请压缩后再加"); return; }
-    const rd = new FileReader();
-    rd.onload = () => {
-      const maxRefs = ((CAPS.caps.input_images || {}).max || 3);
-      if(refs.length >= maxRefs){ hintRefs("该模型参考图至多 " + maxRefs + " 张（" + file.name + " 未加）"); return; }
-      refs.push(String(rd.result)); renderRefs(); hintRefs("");
+    const magicRd = new FileReader();
+    magicRd.onload = () => {
+      const mimeFix = MIME_BY_MAGIC[sniffImageMagic(new Uint8Array(magicRd.result))];
+      const rd = new FileReader();
+      rd.onload = () => {
+        const maxRefs = ((CAPS.caps.input_images || {}).max || 3);
+        if(refs.length >= maxRefs){ hintRefs("该模型参考图至多 " + maxRefs + " 张（" + file.name + " 未加）"); return; }
+        let dataUrl = String(rd.result);
+        if(mimeFix){
+          const semi = dataUrl.indexOf(";");
+          const declared = dataUrl.slice(5, semi);      // "data:<声明mime>;base64," 的 <声明mime>
+          if(declared && declared !== mimeFix){
+            dataUrl = "data:" + mimeFix + dataUrl.slice(semi);
+            hintRefs("预校验：「" + file.name + "」实际是 " + mimeFix + " 但文件声明 " + declared +
+                     "——已自动纠正 data URL 声明类型（不符时上游会 400 media type 不匹配）");
+            refs.push(dataUrl); renderRefs();
+            return;
+          }
+        }
+        refs.push(dataUrl); renderRefs(); hintRefs("");
+      };
+      rd.readAsDataURL(file);   // 仅内存 DataURI——随请求体透传上游，服务器不落盘
     };
-    rd.readAsDataURL(file);   // 仅内存 DataURI——随请求体透传上游，服务器不落盘
+    magicRd.readAsArrayBuffer(file.slice(0, 32));   // 只嗅前 32 字节（magic 够用了）
   }
 
   // ---- 出图 ----
@@ -519,8 +555,8 @@
       return;
     }
     const { body, path } = buildBody(true);
-    const k = keyNow();
-    const auth = k ? ("Bea" + "rer " + k) : ("Bea" + "rer <YOUR_API_KEY>");
+    // v2.2.10 R251：命令永不显明文 key（用户定案）——恒占位符；页面实发请求仍用页内 key（fetch 头运行时拼接）
+    const auth = "Bea" + "rer <YOUR_API_KEY>";
     const d = JSON.stringify(body).replace(/'/g, "'\\''");   // shell 单引号转义
     pre.textContent =
       "curl -X POST '" + apiBase() + path + "' \\\n" +
@@ -713,7 +749,6 @@
     syncKeyInputs(keyNow());
     if(keyNow()) localStorage.setItem(LS.key, keyNow());
     echoBase();
-    renderCurl();   // v2.2.10 R250：key 变化 → curl 命令 Authorization 同步
     $("applyHint").classList.remove("hidden");
     setTimeout(() => $("applyHint").classList.add("hidden"), 1600);
     await keyPipeline();
