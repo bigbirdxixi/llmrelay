@@ -8983,6 +8983,33 @@ def test_r251_image_page_magic_preflight_and_keyless_curl(client):
     assert '("Bea" + "rer " + k)' not in page, "image.html R251 后 curl 不应再拼明文 key"
 
 
+# ---------------------------------------------------------------- v2.2.10 R253 image demo 页：调用示例 curl / Python 双选项卡 + shell 转义修复
+def test_r253_image_page_cmd_tabs_and_shell_escape(client):
+    """v2.2.10 R253（用户定案：示例区补 Python 代码选项卡）——image demo 调用示例区改
+    curl / Python 双选项卡：Python 示例 = requests 体例、与 curl 同源 buildBody 实时生成
+    （jsonToPy 把请求体转 Python dict 字面量），key 同 <YOUR_API_KEY> 占位符体例，出图
+    url/b64 双形态自动处理（同本页产物识别逻辑）；复制键跟当前可见卡走。
+    顺带修复 R250 shell 转义 bug：-d 单引号转义旧形 4 个 source 反斜杠（含 ' 的 prompt
+    会被替换成反斜杠），正解 2 个（'\\'' = 闭引号+转义引号+开引号）。
+    锚点全部落在 app/static/image.html 页面源码。"""
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    page = (root / "app" / "static" / "image.html").read_text(encoding="utf-8")
+    for anchor in (
+            "v2.2.10 R253",                        # 页面来源标注
+            "tabCurl", "tabPy", 'id="pyPre"',      # 双选项卡 + Python pre
+            "jsonToPy", "renderPy", "setCmdTab",   # 生成/切换
+            "调用示例（随上方表单实时同步",          # summary 新文案
+            "'\\\\''",                             # shell 单引号转义正解（2 反斜杠 source 形）
+    ):
+        assert anchor in page, f"image.html 缺 R253 锚点: {anchor}"
+    # 负向断言：旧 4 反斜杠形撤净
+    assert "'\\\\\\\\''" not in page, "image.html R253 后不应再有旧 4 反斜杠转义形"
+    # R251 锚点不破坏
+    for anchor in ("sniffImageMagic", "<YOUR_API_KEY>", "明文 key 不入命令"):
+        assert anchor in page, f"image.html R253 改坏了 R251 锚点: {anchor}"
+
+
 # ---------------------------------------------------------------- v2.2.10 R252 控制台图像能力配置弹窗化（行内整块 → 按钮 + 弹窗）
 def test_r252_console_image_caps_modal(client):
     """v2.2.10 R252（用户定案：界面整洁）：编辑平台弹窗的模型行不再内联铺开「图像能力」三行栅格

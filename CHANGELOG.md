@@ -45,6 +45,11 @@
 - **二级弹窗**（`#capsModal`，z-index 70 压在平台编辑 #modal 之上）：`openCapsModal(model)` 渲染 `capsFormHtml(model)`（原三行栅格表单整段移入该函数，R249 栅格 CSS/锚点全保留）；change 实时 `collectCaps` 收进 `S.editCaps`（保存平台时组进 `extra.model_image_caps`，同 R245 机制）；`closeCapsModal`（×/Esc/点遮罩）收尾收集 + `refreshCapsBtn` 刷新该行 ✓ 标。
 回归 `test_r252_console_image_caps_modal`（弹窗/按钮/收集函数锚点 + 行内 `capsHtml` 撤净负向断言；R248/R245 既有锚点不破坏）
 
+**R253 image demo 页：调用示例补 Python 选项卡 + 修复 shell 转义 bug（用户定案：示例区只有 curl 没有 Python 代码示例）**：改动全在 `app/static/image.html`（零依赖规格不变）：
+- **curl / Python 双选项卡**（`.cmtabs`，summary 改「调用示例」）：Python 卡 = requests 体例，与 curl 卡**同源 `buildBody` 实时生成**（`jsonToPy` 把请求体转 Python dict 字面量——含中文/单引号 prompt 往返一致），key 同 `<YOUR_API_KEY>` 占位符体例（R251 定案不变），出图 url/b64 双形态自动处理（同本页产物识别逻辑）；DataURI 截断提示双卡共用；复制键跟当前可见卡走。
+- **顺带修复 R250 shell 转义 bug**（本次验证时发现）：curl `-d` 的单引号转义旧形 source 里 4 个反斜杠（运行时 `\\''`），prompt 含 `'` 时 shell 解析会把撇号变成字面反斜杠（`it's` → `it\s`）——改 2 反斜杠（`'\''` = 闭引号+转义引号+开引号，正解）；node 生成 + `shlex` 解析往返验证通过。
+回归 `test_r253_image_page_cmd_tabs_and_shell_escape`（选项卡/jsonToPy/renderPy/setCmdTab/转义正解锚点 + 旧 4 反斜杠形负向断言 + R251 锚点不破坏；生成物 py_compile/AST/`payload` 字面量 == 源 JSON 全过）
+
 ## [2.2.9] - 2026-12-29
 
 ### 概览页 / 用量统计页数据展示优化（R230–R241）

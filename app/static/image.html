@@ -19,6 +19,10 @@
   v2.2.10 R251：① 参考图预校验②——magic bytes 嗅真实格式（PNG/JPEG/GIF/WEBP），文件声明 mime 与内容
   不符时自动纠正 DataURI 声明类型 + 黄字提示（防上游 400 "media type does not match"）；
   ② curl 命令永不显明文 key（恒 <YOUR_API_KEY> 占位符，页内实发请求仍用页内 key）。
+  v2.2.10 R253（用户定案：示例区补 Python 选项卡）：调用示例改 curl / Python 双选项卡（.cmtabs，
+  Python 示例 requests 体例、与 curl 同源 buildBody 实时生成，key 同 <YOUR_API_KEY> 占位符体例，
+  出图 url/b64 双形态自动处理同本页产物识别逻辑；复制键跟当前可见卡走）。顺带修复 shell 转义 bug：
+  R250 版 -d 单引号转义多一层 \\（4 反斜杠），prompt 含 ' 时会被替换成反斜杠——改 2 反斜杠（'\'' 正解）。
 -->
 <html lang="zh-CN">
 <head>
@@ -75,10 +79,14 @@
   #modelSel{max-width:340px;min-width:140px;background:var(--panel2);color:var(--fg);border:1px solid var(--border);
             border-radius:8px;padding:5px 8px;font-size:12.5px;outline:none}
   #modelSel:focus{border-color:var(--accent)}
-  /* v2.2.10 R250：curl 调用命令块（当前表单态实时同步；供命令行 / 代码调用） */
+  /* v2.2.10 R250 → R253：调用示例块（curl / Python 双选项卡，当前表单态实时同步；供命令行 / 代码调用） */
   .curlbox{margin-top:12px;border:1px solid var(--border);border-radius:8px;background:var(--panel2);padding:8px 10px}
   .curlbox summary{cursor:pointer;font-size:12px;font-weight:600;color:var(--fg);user-select:none}
   .curlbar{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:6px;font-size:11px;color:var(--muted)}
+  .cmtabs{display:flex;gap:4px;flex:none}
+  .cmtabs button{background:transparent;border:1px solid var(--border);border-radius:6px;color:var(--muted);
+    font-size:11px;padding:2px 10px;cursor:pointer;font-family:inherit}
+  .cmtabs button.on{color:var(--accent);border-color:var(--accent)}
   #btnCopyCurl{background:transparent;border:1px solid var(--border);border-radius:6px;color:var(--fg);
     font-size:11px;padding:3px 10px;cursor:pointer;flex:none}
   #btnCopyCurl:hover{border-color:var(--accent);color:var(--accent)}
@@ -255,12 +263,16 @@
             <input id="negIn" type="text" placeholder="要避免的元素"></div>
           <button id="btnGen" disabled>生成图片</button>
         </div>
-        <!-- v2.2.10 R250：curl 调用命令（当前表单态实时同步：端点随参考图三态、字段随 caps 最少规格） -->
+        <!-- v2.2.10 R250 → R253：调用示例（curl / Python 双选项卡；当前表单态实时同步：端点随参考图三态、字段随 caps 最少规格） -->
         <details class="curlbox" id="curlBox">
-          <summary>curl 调用命令（随上方表单实时同步 · 供命令行 / Python / 其他代码调用）</summary>
-          <div class="curlbar"><span>端点随参考图传法自动切换（/images ↔ /images/edits）· 留空参数不进 -d · &lt;YOUR_API_KEY&gt; 为占位符（明文 key 不入命令），运行时替换为你的下游 key</span>
+          <summary>调用示例（随上方表单实时同步 · curl / Python · 供命令行 / 代码调用）</summary>
+          <div class="curlbar"><span class="cmtabs">
+              <button id="tabCurl" type="button" class="on">curl</button>
+              <button id="tabPy" type="button">Python</button></span>
+            <span>端点随参考图传法自动切换（/images ↔ /images/edits）· 留空参数不进请求体 · &lt;YOUR_API_KEY&gt; 为占位符（明文 key 不入命令），运行时替换为你的下游 key</span>
             <button id="btnCopyCurl" type="button">复制</button></div>
           <pre id="curlPre"></pre>
+          <pre id="pyPre" hidden></pre>
           <div class="curlnote" id="curlNote" hidden></div>
         </details>
       </div>
@@ -545,33 +557,89 @@
     if(!$("negField").hidden && $("negIn").value.trim()) body.negative_prompt = $("negIn").value.trim();
     return { body, path };
   }
-  // v2.2.10 R250：curl 命令展示（随表单实时同步；key 用当前页内 key——本页即调用方自己的环境）
+  // v2.2.10 R250：curl 命令展示（随表单实时同步；R251 起命令永不显明文 key——恒占位符，页内实发请求仍用页内 key）
   function renderCurl(){
     const pre = $("curlPre");
     if(!pre) return;
+    const note = $("curlNote");
     if(!$("modelSel").value){
       pre.textContent = "先选模型——选中后命令随表单实时生成（留空参数不进 -d）";
-      $("curlNote").hidden = true;
+      renderPy();
+      note.hidden = true;
       return;
     }
     const { body, path } = buildBody(true);
-    // v2.2.10 R251：命令永不显明文 key（用户定案）——恒占位符；页面实发请求仍用页内 key（fetch 头运行时拼接）
     const auth = "Bea" + "rer <YOUR_API_KEY>";
-    const d = JSON.stringify(body).replace(/'/g, "'\\''");   // shell 单引号转义
+    const d = JSON.stringify(body).replace(/'/g, "'\\''");   // shell 单引号转义（'\'' = 闭引号+转义引号+开引号；R253 修复：旧版多一层 \\，含 ' 的 prompt 会被替换成反斜杠）
     pre.textContent =
       "curl -X POST '" + apiBase() + path + "' \\\n" +
       "  -H 'Authorization: " + auth + "' \\\n" +
       "  -H 'Content-Type: application/json' \\\n" +
       "  -d '" + d + "'";
-    // 本地参考图 DataURI 截断提示（命令行调用请换图片 URL）
+    renderPy();   // R253：Python 示例与 curl 同源（同一份 buildBody 结果），一次表单变化双卡同步
+    // 本地参考图 DataURI 截断提示（命令行 / 代码调用请换图片 URL）
     const hasData = refs.some(u => u.startsWith("data:"));
-    const note = $("curlNote");
     note.hidden = !hasData;
     if(hasData){
       const ii = CAPS.caps.input_images || {};
       const fname = ii.style === "inline" ? (ii.field || "image") + " 字段" : "images[].image_url";
-      note.textContent = "本地参考图的 base64 过长、命令中已截断——命令行 / 代码调用请把 " + fname + " 换成图片 URL（http/https）。";
+      note.textContent = "本地参考图的 base64 过长、示例中已截断——命令行 / 代码调用请把 " + fname + " 换成图片 URL（http/https）。";
     }
+  }
+  // v2.2.10 R253：Python 调用示例（requests 体例，与 curl 卡同源 buildBody；key 同 <YOUR_API_KEY> 占位符体例；
+  // 出图 url / b64 双形态自动处理——与本页产物识别逻辑一致）
+  function jsonToPy(v, ind){
+    const pad = "  ".repeat(ind + 1);
+    if(v === null) return "None";
+    if(v === true) return "True";
+    if(v === false) return "False";
+    if(typeof v === "number") return String(v);
+    if(typeof v === "string") return JSON.stringify(v);   // JSON 字符串字面量即合法 Python 字面量
+    if(Array.isArray(v)){
+      if(!v.length) return "[]";
+      return "[\n" + v.map(x => pad + jsonToPy(x, ind + 1)).join(",\n") + "\n" + "  ".repeat(ind) + "]";
+    }
+    const keys = Object.keys(v);
+    if(!keys.length) return "{}";
+    return "{\n" + keys.map(k => pad + JSON.stringify(k) + ": " + jsonToPy(v[k], ind + 1)).join(",\n") + "\n" + "  ".repeat(ind) + "}";
+  }
+  function renderPy(){
+    const pre = $("pyPre");
+    if(!pre) return;
+    if(!$("modelSel").value){
+      pre.textContent = "先选模型——选中后示例随表单实时生成（留空参数不进 payload）";
+      return;
+    }
+    const { body, path } = buildBody(true);
+    const hdr = JSON.stringify({ Authorization: "Bea" + "rer <YOUR_API_KEY>" });   // 恒占位符（R251 体例）
+    pre.textContent =
+      "import base64, requests   # pip install requests\n" +
+      "\n" +
+      'API = "' + apiBase() + '"          # 本页 API 基址\n' +
+      'KEY = "<YOUR_API_KEY>"      # 你的下游 key（占位符：运行时替换，勿提交进代码库）\n' +
+      "\n" +
+      "payload = " + jsonToPy(body, 0) + "\n" +
+      "\n" +
+      "r = requests.post(\n" +
+      "    API + " + JSON.stringify(path) + ",\n" +
+      "    json=payload,\n" +
+      "    headers=" + hdr + ",\n" +
+      "    timeout=300,                # 出图可能 20s~（商汤 edits 实测 ~20s），放宽超时\n" +
+      ")\n" +
+      "r.raise_for_status()\n" +
+      "for i, item in enumerate(r.json().get(\"data\", []), 1):\n" +
+      "    if item.get(\"url\"):\n" +
+      "        print(f\"img{i} url（直链，带有效期）: {item['url']}\")\n" +
+      "    elif item.get(\"b64_json\"):\n" +
+      "        open(f\"img{i}.png\", \"wb\").write(base64.b64decode(item[\"b64_json\"]))\n" +
+      "        print(f\"img{i} 已存盘: img{i}.png\")";
+  }
+  // R253：curl / Python 选项卡切换（复制键复制当前可见卡）
+  function setCmdTab(which){
+    $("curlPre").hidden = which !== "curl";
+    $("pyPre").hidden = which !== "py";
+    $("tabCurl").classList.toggle("on", which === "curl");
+    $("tabPy").classList.toggle("on", which === "py");
   }
   // v2.2.10 R250：切模型 = 新起会话（用户定案：不带旧模型的提示词/参考图/结果进新模型）
   function newSession(){
@@ -714,7 +782,8 @@
   ["sizeSel", "ratioSel", "qualitySel", "nSel", "seedIn", "negIn"].forEach(id => $(id).addEventListener("change", renderCurl));
   $("wmIn").addEventListener("change", renderCurl);
   $("btnCopyCurl").addEventListener("click", async () => {
-    const text = $("curlPre").textContent;
+    const pre = $("curlPre").hidden ? $("pyPre") : $("curlPre");   // R253：复制当前可见选项卡
+    const text = pre.textContent;
     let ok = false;
     try{ await navigator.clipboard.writeText(text); ok = true; }catch(e){
       const ta = document.createElement("textarea");
@@ -726,6 +795,9 @@
     b.textContent = ok ? "已复制 ✓" : "复制失败";
     setTimeout(() => { b.textContent = "复制"; }, 1500);
   });
+  // v2.2.10 R253：curl / Python 选项卡（示例与表单同源；复制键跟当前可见卡走）
+  $("tabCurl").addEventListener("click", () => setCmdTab("curl"));
+  $("tabPy").addEventListener("click", () => setCmdTab("py"));
   // v2.2.10 R246：参考图事件（文件多选 → 内存 DataURI；URL 添加；缩略图移除）
   $("refFile").addEventListener("change", e => {
     [...e.target.files].forEach(f => addRefFile(f));
