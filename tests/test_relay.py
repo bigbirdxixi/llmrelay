@@ -7328,39 +7328,33 @@ def test_r213_live_turn_binary_frames(client, hdr, monkeypatch):
 
 # ---------------------------------------------------------------- R214 上下文大小列（v2.2.4）
 def test_r214_context_length_column():
-    """v2.2.4 R214：把 extra.model_context_length 提为模型列表「上下文大小」列（别名与价格规则之间），列即权威。
-
+    """v2.2.4 R214：把 extra.model_context_length 提为模型列表「上下文大小」输入，列即权威。
     后端 /v1/models 暴露 context_length 由 R148 覆盖（registry._context_length 消费 extra.model_context_length）；
-    本测为纯前端改动，按 R211 体例做 index.html 结构锚点 + 列序断言，防后续重构悄悄删列/错列序。
-    保存期再生逻辑（列值生效 / '*' 通配保留 / 已删模型不留陈旧条目 / 空=不暴露）已在会话内用 node 抽真实文本执行 8 用例全绿。"""
+    本测为纯前端改动，按 R211 体例做 index.html 结构锚点，防后续重构悄悄删入口/错机制。
+    保存期再生逻辑（值生效 / '*' 通配保留 / 已删模型不留陈旧条目 / 空=不暴露）已在会话内用 node 抽真实文本执行 8 用例全绿。
+
+    v2.2.10 R257（定案）：「上下文大小」列表列撤除，输入框并入模型行「⚙ 参数」弹窗（#paramsModal，
+    同图像能力 R252 体例）——上下文输入现为弹窗内 .mp_ctx（paramsFormHtml 两行栅格：上下文大小[全行] +
+    最大输出 tokens[仅 chat 行]），收集进 S.editCtx，保存随 extra.model_context_length 提交（R214 再生机制不变）；
+    原列表列（.hctx 表头 + .mctx 行输入 + ctxChanged）撤净。本测锚点随此改为弹窗输入 + 再生块 + 撤列负断言。"""
     from pathlib import Path
 
     root = Path(__file__).resolve().parent.parent
     html = (root / "app" / "static" / "index.html").read_text(encoding="utf-8")
 
-    # 结构锚点：表头 / 行输入 / 变更处理 / 初始化 / 保存期再生块
+    # 结构锚点：R257 弹窗上下文输入（.mp_ctx → S.editCtx）+ 保存期再生块
     for anchor in (
-        'class="hcell hctx"',                              # 表头「上下文大小」列
-        'class="mctx" type="number"',                      # 行内输入（type=number）
-        'onchange="ctxChanged(this)"',                      # 行内变更钩子
-        "function ctxChanged(sel)",                         # 处理器定义（写 S.editCtx）
-        "S.editCtx = {}",                                    # editProvider 初始化
+        'class="mp_ctx"',                                   # 「⚙ 参数」弹窗内上下文输入（R257）
+        "S.editCtx",                                         # 收集进 S.editCtx
+        "S.editCtx = {}",                                    # editProvider / applyPreset 初始化
         "// v2.2.4 R214：上下文大小列（extra.model_context_length）",  # saveProvider 再生块
-        "extra.model_context_length = _ctx",                 # 再生结果回写
+        "extra.model_context_length = _ctx",                  # 再生结果回写
     ):
-        assert anchor in html, f"index.html 缺 R214 锚点 {anchor!r}"
+        assert anchor in html, f"index.html 缺 R214/R257 锚点 {anchor!r}"
 
-    # 列序（行模板内）：别名 < 上下文大小 < 价格规则
-    i_alias = html.index('placeholder="别名（可选）"')
-    i_ctx = html.index('class="mctx" type="number"')
-    i_rule = html.index('class="mprs"')
-    assert i_alias < i_ctx < i_rule, "「上下文大小」列须位于「别名」与「价格规则」之间（行）"
-
-    # 列序（表头模板内）：别名 < 上下文大小 < 价格规则（与行 1:1 对齐）
-    ih_alias = html.index('class="hcell halias"')
-    ih_ctx = html.index('class="hcell hctx"')
-    ih_rule = html.index('class="hcell hprule"')
-    assert ih_alias < ih_ctx < ih_rule, "表头「上下文大小」列须位于「别名」与「价格规则」之间（表头）"
+    # 负向断言：R257 起「上下文大小」列表列撤净（表头 .hctx + 行输入 .mctx + 处理器 ctxChanged）
+    for gone in ('class="mctx"', 'hcell hctx', "function ctxChanged("):
+        assert gone not in html, f"index.html R257 后不应再有旧上下文列: {gone}"
 
 
 # ---------------------------------------------------------------- R215 拉模型抓取上游窗口 + 列预填（v2.2.4）
@@ -9117,3 +9111,38 @@ def test_r256_chat_sample_moved_to_main_view(client):
             "curl -N -X POST", "/chat/completions", "<YOUR_API_KEY>",
     ):
         assert anchor in page, f"chat.html R256 改坏了 R254 锚点: {anchor}"
+
+
+# ---------------------------------------------------------------- v2.2.10 R257 控制台模型参数设置弹窗化（「⚙ 参数」按钮 + #paramsModal）
+def test_r257_console_model_params_modal(client):
+    """v2.2.10 R257（用户定案：聊天模型前加参数设置按钮、弹窗表单设置 model_context_length /
+    model_max_output_tokens，原「上下文大小」列输入框并入按钮，同图像能力 R252 体例）——控制台
+    「编辑平台」模型行「⚙ 参数」按钮（所有模型行、模型类型选项前）→ #paramsModal 二级弹窗
+    （paramsFormHtml 两行栅格：上下文大小[全行] + 最大输出 tokens[仅 chat 行]），change 实时收集
+    进 S.editCtx / S.editMOut，保存随 extra.model_context_length / extra.model_max_output_tokens
+    提交（R214/R183 语义不变：正整数 = 自定义、空 = 回落上游声明、'*' 通配高级 JSON 保留）；
+    定案：原「上下文大小」列表头/列输入撤净并入弹窗（单一入口）。与 #capsModal 互斥。锚点全落 app/static/index.html。"""
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    page = (root / "app" / "static" / "index.html").read_text(encoding="utf-8")
+    for anchor in (
+            "v2.2.10 R257",                        # 页面来源标注
+            'id="paramsModal"', 'id="paramsBody"', 'id="paramsTitle"',   # 弹窗 DOM
+            "openParamsModal", "closeParamsModal", "paramsFormHtml", "collectParams",
+            "refreshParamsBtn", "mparamsbtn", "⚙ 参数",
+            "mp_ctx",                               # 弹窗「上下文大小」行（R257 定案：列表列并入弹窗）
+            "mp_mout",                              # 弹窗「最大输出 tokens」行（仅 chat 行）
+            "S.editMOut", "model_max_output_tokens",
+    ):
+        assert anchor in page, f"index.html 缺 R257 锚点: {anchor}"
+    # 上下文输入在弹窗内（.mp_ctx → S.editCtx → extra.model_context_length）
+    assert 'class="mp_ctx"' in page, "index.html R257 定案：弹窗应含 mp_ctx 上下文行"
+    # 负向断言：原「上下文大小」列表列撤净（表头 .hctx + 行输入 .mctx + 处理器 ctxChanged）
+    for gone in ('class="mctx"', 'hcell hctx', "function ctxChanged("):
+        assert gone not in page, f"index.html R257 定案后不应再有旧上下文列: {gone}"
+    # R252 图像能力锚点不破坏（同槽位并存）
+    for anchor in ('id="capsModal"', "openCapsModal", "capsFormHtml", "collectCaps", "mcapsbtn"):
+        assert anchor in page, f"index.html R257 改坏了 R252 锚点: {anchor}"
+    # R214 机制锚点不破坏
+    for anchor in ("S.editCtx", "model_context_length", "availCtx"):
+        assert anchor in page, f"index.html R257 改坏了 R214 锚点: {anchor}"

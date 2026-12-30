@@ -63,6 +63,12 @@
 
 **R256 chat demo 页：调用示例挪主界面（用户定案：示例区挪到对话列下方，与 image 页观感一致）**：动机 = R254 把示例区放在 ⚙ 弹窗内，用户实测后定案要主界面直接可见（image 页即主界面外露体例）。改动全在 `app/static/chat.html`（零依赖规格不变）：「调用示例」折叠区（双选项卡 / 复制键 / pre 双卡 / 截断提示整块）从 ⚙ 弹窗内整块挪到主界面 `.right`（composerwrap 之后）；⚙ 弹窗只留 key / 系统提示词 / 排错；**生成逻辑零改动**（R254 同源会话生成 / 占位符 / 转义 / sys 随动 / `enterChat` 预渲染时机全部不变，DOM id 不变）。回归 `test_r256_chat_sample_moved_to_main_view`（源码顺序 composer < cmdbox < modal + R254 锚点全不破坏）
 
+**R257 控制台：模型参数设置弹窗化（「⚙ 参数」按钮，用户定案：聊天模型前加参数设置按钮，弹窗表单设置 model_context_length / model_max_output_tokens，原「上下文大小」列并入按钮，同图像能力 R252 体例）**：动机 = 模型列表界面整洁（用户 8800 截图圈注：上下文大小列 + 新增最大输出 tokens 输入，应收进按钮弹窗）。改动全在 `app/static/index.html`（零依赖规格不变）：
+- **模型行「⚙ 参数」按钮**（所有模型行，与图像行「⚙ 图像能力」同槽位——「模型类型」选项前；✓ 标 = 该模型上下文/最大输出任一有自定义值）→ 点击弹 **`#paramsModal` 二级弹窗**（z70 压 #modal，同 capsModal 壳；与 #capsModal 互斥——开一个即收尾收集并关另一个；Esc/遮罩/× 关闭）。
+- **弹窗表单 = 两行栅格（paramsFormHtml）**：① 上下文大小（全模型行；原列输入 96px → 弹窗 120px；placeholder 仍显「上游 N」抓取值，语义不变——填正整数 = 自定义覆盖上游声明、留空 = 跟随上游声明）；② 最大输出 tokens（**仅 chat 模型行**——R183/R224 语义：转发前钳制客户端 max_tokens/max_completion_tokens，/v1/models 经 max_output_tokens 暴露；自定义 > 上游声明快照）。
+- **撤除原「上下文大小」列**（表头 hctx + 列输入 mctx + ctxChanged 全删，行宽自动收紧）；收集机制同 R214 体例：change 实时收进 `S.editCtx` / 新增 `S.editMOut`（裸模型名 → 正整数字符串，空 = 删条目），保存平台随 `extra.model_context_length` / 新增 `extra.model_max_output_tokens` 提交（只留清单内条目、'*' 通配兜底原样保留、删模型清条目，同 model_kind 体例）；高级配置 JSON 文案与模型级设置说明同步更新。
+回归 `test_r257_console_model_params_modal`（弹窗/按钮/函数/表单锚点 + 旧列三件套负向断言 + R252/R214 锚点不破坏）；8800 浏览器实测（fake provider 注入 + editProvider + 隐 #login z99 遮罩体例）：行按钮 ✓ 标 / 弹窗两行栅格 / chat 行有最大输出行而 image 行无 / 互斥 / 保存体含 model_max_output_tokens
+
 ## [2.2.9] - 2026-12-29
 
 ### 概览页 / 用量统计页数据展示优化（R230–R241）

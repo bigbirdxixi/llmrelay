@@ -309,11 +309,13 @@ tbody tr:hover td{background:#101a28}
 .mprs{display:flex;gap:8px;flex:0 0 auto;align-items:center}
 /* v2.1.2 R182：价格规则下拉（替代行内 5 个价格输入） */
 .mprs select.mprule{width:150px;padding:4px 6px;font-size:12px}
-/* v2.2.4 R214：上下文大小列（别名与价格规则之间）：输入框 96px 与 .hcell.hctx 表头 1:1；
-   type=number 隐藏原生步进箭头保持版面干净；值正整数，空 = 该模型不暴露 context_length */
-.mrow input.mctx{flex:0 0 96px;width:96px;padding:5px 8px;font-size:12.5px}
-.mrow input.mctx::-webkit-outer-spin-button,.mrow input.mctx::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
-.mrow input.mctx{-moz-appearance:textfield}
+/* v2.2.10 R257（定案）：模型参数设置——原「上下文大小」列输入框并入模型行「⚙ 参数」
+   弹窗（#paramsModal，z 压在 #modal 之上，同 R252 图像能力体例）：表单 = paramsFormHtml 两行栅格
+   （上下文大小[所有行] + 最大输出 tokens[仅 chat 行]），change 实时收集进 S.editCtx / S.editMOut，
+   保存随 extra.model_context_length / extra.model_max_output_tokens 提交（R214/R183/R224 机制不变） */
+.mpars input{flex:0 0 120px;width:120px}
+.mpars input::-webkit-outer-spin-button,.mpars input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+.mpars input{-moz-appearance:textfield}
 /* v2.2.10 R245 → R249：图像能力输入区——栅格两列（行标签 64px + 控件区），
    控件在自身区域内 flex 换行、不跨列串排；行标签与各行控件纵向对齐 */
 .mcaps{margin-top:4px;padding:6px 10px 6px 0;font-size:11.5px;color:var(--dim);border-top:1px dashed var(--line)}
@@ -351,7 +353,13 @@ tbody tr:hover td{background:#101a28}
 .capsclose:hover{border-color:var(--accent);color:var(--text)}
 .capsfoot{padding:8px 14px 12px;font-size:11px;color:var(--dim);border-top:1px dashed var(--line);margin-top:6px}
 #capsBody .mcaps{border-top:none;margin-top:0;padding:10px 14px 4px}
-.mhead .hcell.hctx{width:96px;flex:0 0 auto}
+/* v2.2.10 R257（定案）：模型参数弹窗（#paramsModal，复用 capsbox/capshead/capsfoot 壳；
+   表单 = paramsFormHtml 两行栅格：上下文大小[所有行] + 最大输出 tokens[仅 chat]；
+   原「上下文大小」列表列（.hctx/.mctx）已撤除并入此弹窗） */
+#paramsModal{position:fixed;inset:0;background:rgba(4,8,12,.55);z-index:70;display:flex;align-items:center;justify-content:center}
+#paramsModal[hidden]{display:none}
+#paramsModal .capsbox{max-width:520px}
+#paramsBody .mcaps{border-top:none;margin-top:0;padding:10px 14px 4px}
 /* 模型列表首排表头：sticky 置顶（列表 240px 内滚动时不随动），列宽与行控件 1:1（同 30px 首列栅格） */
 .mhead{display:grid;grid-template-columns:30px minmax(0,1fr);gap:0 8px;position:sticky;top:0;z-index:2;
   background:var(--panel);padding:0 0 6px;border-bottom:1px solid var(--line)}
@@ -434,6 +442,18 @@ tbody tr:hover td{background:#101a28}
       <button type="button" class="capsclose" title="关闭（改动已自动收集）" onclick="closeCapsModal()">×</button></div>
     <div id="capsBody"></div>
     <div class="capsfoot">改动已自动收集；回到「编辑平台」点「保存」时随 extra.model_image_caps 提交（同 R245 机制）</div>
+  </div>
+</div>
+<!-- v2.2.10 R257：模型参数设置弹窗（模型行「⚙ 参数」按钮打开；表单 = paramsFormHtml 两行栅格
+     上下文大小 + 最大输出 tokens[仅 chat]，change 实时收集进 S.editCtx / S.editMOut，
+     保存随 extra.model_context_length / extra.model_max_output_tokens 提交；Esc / 点遮罩 / × 关闭；
+     原「上下文大小」列输入框已并入此弹窗（R257，用户定案：界面整洁，同图像能力体例） -->
+<div id="paramsModal" hidden onmousedown="if(event.target===this)closeParamsModal()">
+  <div class="capsbox">
+    <div class="capshead"><span id="paramsTitle" class="mono">模型参数</span>
+      <button type="button" class="capsclose" title="关闭（改动已自动收集）" onclick="closeParamsModal()">×</button></div>
+    <div id="paramsBody"></div>
+    <div class="capsfoot">改动已自动收集；回到「编辑平台」点「保存」时随 extra.model_context_length / extra.model_max_output_tokens 提交（'*' 通配兜底在下方高级 JSON 维护）</div>
   </div>
 </div>
 <div id="toast"></div>
@@ -1723,6 +1743,13 @@ async function editProvider(platform){
   { const _cl = ex.model_context_length;
     if (_cl && typeof _cl === "object")
       for (const m of S.editModels) if (_cl[m] != null && String(_cl[m]) !== "") S.editCtx[m] = String(_cl[m]); }
+  // v2.2.10 R257：最大输出 tokens——加载该平台 extra.model_max_output_tokens（裸模型名 -> 正整数）进 S.editMOut
+  // （同 R214 体例：'*' 通配兜底不进表单、只在高级 JSON 里维护；只预填当前模型清单内的条目；
+  // 后端语义 R183/R224：精确模型名 > 别名目标 > '*'，/v1/models 暴露 max_output_tokens = 自定义 > 上游声明快照）
+  S.editMOut = {};
+  { const _mo = ex.model_max_output_tokens;
+    if (_mo && typeof _mo === "object")
+      for (const m of S.editModels) if (_mo[m] != null && String(_mo[m]) !== "") S.editMOut[m] = String(_mo[m]); }
   // v2.1.2 R182：规则下拉选项自取——从「上游平台」tab 直接开弹窗时设置页没渲染过，
   // S.pricingRules 是空的（下拉只剩「无规则」且已存绑定值被 select 丢弃）；这里直接拉当前租户规则清单
   try{
@@ -1795,10 +1822,10 @@ async function editProvider(platform){
         <input id="f_manualmodel" placeholder="手动输入模型名" style="width:150px;padding:6px 8px;font-size:12.5px">
         <button class="btn sm" onclick="addManualModel()">＋添加</button>
       </div></div>
-    <div class="field"><label>模型级设置：<br>「类型」选生成类/embedding（图像/视频/音频/embedding）后走 /v1/images /v1/videos /v1/audio /v1/embeddings 透传，聊天端点调它会 400 指路<br>「别名」自动写入 model_map；点 × 删除该模型（其价格规则绑定一并清掉）<br>「上下文大小」填该模型上游可接收的最大 token 窗口（正整数），relay 经 /v1/models 的 context_length 暴露给客户端；留空 = 跟随上游声明（拉模型抓取上游 /models 声明的窗口：声明了则透传、没声明则不暴露）；填了 = 自定义覆盖上游（'*' 通配兜底在高级 JSON 维护）<br>「价格规则」在 设置 → 价格规则 维护：选中后成功调用按该规则计费，不选 = 免费只统计消费<br>「思考模式」默认跟随客户端；选「关闭」才会改上游请求（「关闭写法」手选实发字段，默认自动解析，悬停该下拉框可见解析结果）<br>「图像能力」区（类型选「图像模型」时整块显出）：功能勾选 / 参考图传法（无·内联本端点·edits 端点）/ 尺寸与比例、质量 / 出图张数与附加参数 → 自动写进 extra.model_image_caps（image demo 页据此渲染参考图区与参数面板；未配置 = 文生图表单兜底）。chat demo 的附图对所有 chat 模型默认支持，无需单独配置（R248 起）<br>列表第一排为列头（模型名/模型类型/别名/上下文大小/价格规则/思考模式/关闭写法），表头不随列表滚动</label>
+    <div class="field"><label>模型级设置：<br>「类型」选生成类/embedding（图像/视频/音频/embedding）后走 /v1/images /v1/videos /v1/audio /v1/embeddings 透传，聊天端点调它会 400 指路<br>「别名」自动写入 model_map；点 × 删除该模型（其价格规则绑定一并清掉）<br>「⚙ 参数」按钮（模型类型前，点出弹窗设置）：上下文大小 = 该模型上游可接收的最大 token 窗口，relay 经 /v1/models 的 context_length 暴露给客户端；留空 = 跟随上游声明（拉模型抓取上游 /models 声明的窗口：声明了则透传、没声明则不暴露）；填正整数 = 自定义覆盖上游（'*' 通配兜底在高级 JSON 维护）；chat 模型弹窗内另有「最大输出 tokens」= 可转发 max_tokens / max_completion_tokens 上限（转发前钳制，/v1/models 经 max_output_tokens 暴露；留空 = 跟随上游声明）<br>「价格规则」在 设置 → 价格规则 维护：选中后成功调用按该规则计费，不选 = 免费只统计消费<br>「思考模式」默认跟随客户端；选「关闭」才会改上游请求（「关闭写法」手选实发字段，默认自动解析，悬停该下拉框可见解析结果）<br>「图像能力」区（类型选「图像模型」时整块显出）：功能勾选 / 参考图传法（无·内联本端点·edits 端点）/ 尺寸与比例、质量 / 出图张数与附加参数 → 自动写进 extra.model_image_caps（image demo 页据此渲染参考图区与参数面板；未配置 = 文生图表单兜底）。chat demo 的附图对所有 chat 模型默认支持，无需单独配置（R248 起）<br>列表第一排为列头（模型名/模型类型/别名/价格规则/思考模式/关闭写法），表头不随列表滚动</label>
       <div id="f_modelrows" class="modelrows"></div>
     </div>
-    <div class="field"><div class="lblrow"><label>高级配置 JSON（可选：headers / chat_path / default_max_tokens 等；model_map 由「别名」列、model_kind 由「类型」列、model_context_length 由「上下文大小」列、model_image_caps 由行内「图像能力」输入区自动生成（仅 '*' 通配兜底在此手写；model_vision_input 键 R248 起取消，旧数据残留保存时自动清除），不必手写；model_upstream_meta 由 relay 拉模型时自动维护（上游声明快照，手改无效），不在此显示）</label><button class="btn sm" onclick="copyExtraJson()" title="复制文本框中的 JSON 到剪贴板">复制</button></div>
+    <div class="field"><div class="lblrow"><label>高级配置 JSON（可选：headers / chat_path / default_max_tokens 等；model_map 由「别名」列、model_kind 由「类型」列、model_context_length / model_max_output_tokens 由模型行「⚙ 参数」弹窗、model_image_caps 由「⚙ 图像能力」弹窗自动生成（仅 '*' 通配兜底在此手写；model_vision_input 键 R248 起取消，旧数据残留保存时自动清除），不必手写；model_upstream_meta 由 relay 拉模型时自动维护（上游声明快照，手改无效），不在此显示）</label><button class="btn sm" onclick="copyExtraJson()" title="复制文本框中的 JSON 到剪贴板">复制</button></div>
       <textarea id="f_extra" rows="8" class="mono">${esc(JSON.stringify(_extraWithoutMeta((p && p.extra) || {}), null, 2))}</textarea></div>
     <div class="row" style="justify-content:flex-end">
       <button class="btn" onclick="closeModal()">取消</button>
@@ -1967,13 +1994,9 @@ function ruleChanged(sel){
   if(sel.value) S.editRule[row.dataset.model] = sel.value; else delete S.editRule[row.dataset.model];
 }
 
-/* v2.2.4 R214：上下文大小输入——记进 S.editCtx（裸模型名 → 正整数字符串）；空值 = 删该条目（保存时该模型不暴露 context_length） */
-function ctxChanged(sel){
-  const row = sel.closest(".mrow"); if(!row) return;
-  const m = row.dataset.model;
-  const v = (sel.value || "").trim();
-  if(v === "") delete S.editCtx[m]; else S.editCtx[m] = v;
-}
+/* v2.2.4 R214 原「上下文大小」列输入 onchange —— v2.2.10 R257（定案）起列撤除、上下文大小并入
+   模型行「⚙ 参数」弹窗（#paramsModal，collectParams 收集进 S.editCtx / S.editMOut，保存机制不变），
+   ctxChanged 删除 */
 
 function renderModelReasoning(){
   const box = $("#f_modelrows");
@@ -1993,7 +2016,6 @@ function renderModelReasoning(){
       <span class="hcell hname">模型名</span>
       <span class="hcell hkind">模型类型</span>
       <span class="hcell halias">别名</span>
-      <span class="hcell hctx">上下文大小</span>
       <span class="hcell hprule">价格规则</span>
       <span class="hcell hthink">思考模式</span>
       <span class="hcell hrf">关闭写法</span>
@@ -2014,8 +2036,6 @@ function renderModelReasoning(){
       .concat((S.pricingRules || []).map(n => [n, n]))
       .map(([v,l]) => `<option value="${esc(v)}" ${(S.editRule[m] || "") === v ? "selected" : ""}>${esc(l)}</option>`).join("");
     const ruleSel = `<select class="mprule" title="${k === "live" ? "价格规则：Live 实时对话按此规则原样计费（同 chat 5 字段口径，会话结束结算）——token 数取上游 usageMetadata → 输入/输出/缓存费，会话时长 → 秒费，每次会话 → 请求费；填了哪几项就按哪几项算，未选/全 0 = 免费只统计（设置 → 价格规则 维护）" : "价格规则：选中后该模型的成功调用按此规则的五项价格计费（设置 → 价格规则 维护）"}" onchange="ruleChanged(this)">${rulOpts}</select>`;
-    const _upCtx = parseInt((((S.availCtx || {})[S.editingPlatform]) || {})[m], 10);
-    const ctxPh = (_upCtx > 0) ? ("上游 " + _upCtx) : "跟随上游";
     // v2.2.10 R245 → R248/R249 → R252：图像能力——R252 起不再行内整块铺开，改为「⚙ 图像能力」
     // 按钮（位于「模型类型」选项前）+ 点击弹出 #capsModal 二级弹窗（表单 = capsFormHtml，
     // 收集机制不变：S.editCaps → 保存平台时组进 extra.model_image_caps）；行上 ✓ 标 = 该模型已配过
@@ -2023,17 +2043,20 @@ function renderModelReasoning(){
     if (k === "image") {
       capsBtn = `<button type="button" class="mcapsbtn" title="图像能力设置：参考图传法 / 尺寸与质量 / 出图张数 / 输出形态（点击弹窗配置）" onclick="openCapsModal('${esc(m)}')">⚙ 图像能力${(S.editCaps[m]) ? " ✓" : ""}</button>`;
     }
+    // v2.2.10 R257（定案）：「⚙ 参数」按钮（所有模型行、「模型类型」选项前）——点击弹 #paramsModal
+    // （表单 = paramsFormHtml：上下文大小[所有行] + 最大输出 tokens[仅 chat 行]），收集进
+    // S.editCtx / S.editMOut → 保存随 extra.model_context_length / extra.model_max_output_tokens 提交
+    // （R214/R183/R224 机制不变）；原「上下文大小」列表输入框已并入此弹窗（用户定案：界面整洁，同图像能力体例）
+    const paramsBtn = `<button type="button" class="mcapsbtn mparamsbtn" title="模型参数设置：上下文大小 / 最大输出 tokens（点击弹窗配置）" onclick="openParamsModal('${esc(m)}')">⚙ 参数${((S.editCtx || {})[m] || (S.editMOut || {})[m]) ? " ✓" : ""}</button>`;
     return `<div class="mrow" data-model="${esc(m)}">
       <button class="mdel" title="删除这个模型（连同其价格规则绑定）" onclick="delModel('${esc(m)}')">×</button>
       <div class="mbody">
         <div class="mmain">
           <span class="mono mname" title="${esc(m)}">${esc(m)}</span>
           ${capsBtn}
+          ${paramsBtn}
           <select class="mkd" title="模型类型：选生成类/embedding 后走 /v1/images /v1/videos /v1/audio /v1/embeddings 端点转发（chat 端点会 400 指路）" onchange="kindChanged(this)">${kopts}</select>
           <input class="mal" placeholder="别名（可选）" value="${esc(S.editAlias[m] || "")}" onchange="aliasChanged(this)"/>
-          <input class="mctx" type="number" min="1" step="1" inputmode="numeric" placeholder="${ctxPh}" value="${esc(S.editCtx[m] != null ? S.editCtx[m] : "")}"
-            title="上下文大小：该模型上游可接收的最大 token 窗口；relay 经 /v1/models 的 context_length 暴露给客户端（Hermes 等据此免探测）。填正整数 = 自定义（覆盖上游声明）；留空 = 跟随上游声明（拉模型抓取上游 /models 声明的窗口，声明了则透传、没声明则不暴露）。'*' 通配兜底在下方高级 JSON 维护"
-            onchange="ctxChanged(this)"/>
           <div class="mprs">${ruleSel}</div>
           <select class="mrs" ${k ? "disabled" : ""} onchange="syncRowField(this)">${opts}</select>
           <select class="mrf" ${k ? "disabled" : ""} onchange="previewOffRow(this)" title="悬停查看自动解析结果（= 实发字段）" style="visibility:${pol === "off" ? "visible" : "hidden"}">${fopts}</select>
@@ -2152,6 +2175,7 @@ let _capsOpenModel = "";
 function openCapsModal(m){
   const modal = $("#capsModal"), body = $("#capsBody");
   if(!modal || !body) return;
+  closeParamsModal();        // v2.2.10 R257：互斥——先收尾收集并关模型参数弹窗
   _capsOpenModel = m;
   $("#capsTitle").textContent = "图像能力 · " + m;
   body.innerHTML = capsFormHtml(m);
@@ -2178,6 +2202,83 @@ function refreshCapsBtn(m){
 }
 document.addEventListener("keydown", e => {
   if(e.key === "Escape" && !$("#capsModal").hidden) closeCapsModal();
+});
+/* v2.2.10 R257：模型参数设置弹窗（#paramsModal）——模型行「⚙ 参数」按钮打开；
+   表单 = paramsFormHtml（上下文大小 + 最大输出 tokens[仅 chat 行]），change 实时收集：
+   上下文 → S.editCtx（空 = 删条目，保存时该模型不写自定义 context_length，回落上游声明，R214 语义不变）；
+   最大输出 → S.editMOut（空 = 删条目；R183/R224：转发前钳制 max_tokens，/v1/models 暴露 max_output_tokens）；
+   与 #capsModal 互斥（开一个即自动收尾收集并关另一个） */
+let _paramsOpenModel = "";
+function paramsFormHtml(m){
+  const k = S.editKind[m] || "";
+  const isChat = (k === "");
+  // 上下文大小：当前值 S.editCtx + placeholder「上游 N」抓取（S.availCtx）；最大输出：S.editMOut（仅 chat）
+  const ctxVal = (S.editCtx || {})[m] != null ? S.editCtx[m] : "";
+  const _upCtx = parseInt((((S.availCtx || {})[S.editingPlatform]) || {})[m], 10);
+  const ctxPh = (_upCtx > 0) ? ("上游 " + _upCtx) : "跟随上游";
+  const moVal = (S.editMOut || {})[m] != null ? S.editMOut[m] : "";
+  /* v2.2.10 R257 定案：原「上下文大小」列表输入框并入本弹窗——上下文大小[所有行] + 最大输出 tokens[仅 chat 行] */
+  return `<div class="mcaps mpars" data-model="${esc(m)}">
+    <div class="mcrow">
+      <span class="mcx">上下文大小</span>
+      <div class="mcctl">
+        <input class="mp_ctx" type="number" min="1" step="1" inputmode="numeric" placeholder="${ctxPh}" value="${esc(ctxVal)}"
+          title="上下文大小：该模型上游可接收的最大 token 窗口；relay 经 /v1/models 的 context_length 暴露给客户端（Hermes 等据此免探测）。填正整数 = 自定义（覆盖上游声明）；留空 = 跟随上游声明（拉模型抓取上游 /models 声明的窗口，声明了则透传、没声明则不暴露）。'*' 通配兜底在下方高级 JSON 维护"/>
+      </div>
+    </div>
+    ${isChat ? `<div class="mcrow">
+      <span class="mcx">最大输出 tokens</span>
+      <div class="mcctl">
+        <input class="mp_mout" type="number" min="1" step="1" inputmode="numeric" placeholder="跟随上游" value="${esc(moVal)}"
+          title="最大输出 tokens：该模型可转发的 max_tokens / max_completion_tokens 上限（转发前钳制客户端请求，relay 经 /v1/models 的 max_output_tokens 暴露给客户端）。填正整数 = 自定义（覆盖上游声明）；留空 = 跟随上游声明。'*' 通配兜底在下方高级 JSON 维护"/>
+      </div>
+    </div>` : ""}
+  </div>`;
+}
+function collectParams(el, m){
+  if(!el || !m) return;
+  const ctxIn = el.querySelector(".mp_ctx");
+  if(ctxIn){
+    const cv = ctxIn.value.trim();
+    if(cv === "") delete S.editCtx[m]; else S.editCtx[m] = cv;
+  }
+  const moIn = el.querySelector(".mp_mout");
+  if(moIn){
+    const mv = moIn.value.trim();
+    if(mv === "") delete S.editMOut[m]; else S.editMOut[m] = mv;
+  }
+  refreshParamsBtn(m);
+}
+function openParamsModal(m){
+  const modal = $("#paramsModal"), body = $("#paramsBody");
+  if(!modal || !body) return;
+  closeCapsModal();          // 互斥：先收尾收集并关图像能力弹窗
+  _paramsOpenModel = m;
+  $("#paramsTitle").textContent = "模型参数 · " + m;
+  body.innerHTML = paramsFormHtml(m);
+  const el = body.querySelector(".mpars");
+  if(el && !el._r257bound){
+    el._r257bound = true;
+    el.addEventListener("change", () => collectParams(el, m));
+  }
+  modal.hidden = false;
+}
+function closeParamsModal(){
+  const modal = $("#paramsModal");
+  if(!modal || modal.hidden) return;
+  collectParams($("#paramsBody").querySelector(".mpars"), _paramsOpenModel);   // 收尾收集
+  modal.hidden = true;
+  _paramsOpenModel = "";
+}
+/* 模型行「⚙ 参数」按钮的 ✓ 标 = 该模型上下文大小 或 最大输出 tokens 任一有自定义值（v2.2.10 R257 定案） */
+function refreshParamsBtn(m){
+  const row = document.querySelector('#f_modelrows .mrow[data-model="' + m + '"]');
+  if(!row) return;
+  const btn = row.querySelector(".mparamsbtn");
+  if(btn) btn.textContent = "⚙ 参数" + (((S.editCtx || {})[m] || (S.editMOut || {})[m]) ? " ✓" : "");
+}
+document.addEventListener("keydown", e => {
+  if(e.key === "Escape" && !$("#paramsModal").hidden) closeParamsModal();
 });
 
 /* v2.2.10 R249：参考图传法 = 内联本端点 时显出「字段名」输入框（其它选法隐藏，不收集其值）；
@@ -2266,6 +2367,7 @@ function delModel(name){
   delete S.editAlias[name];
   delete S.editRule[name];     // v2.1.2 R182：价格规则绑定（裸模型名 → 规则名）一并删
   delete S.editCtx[name];      // v2.2.4 R215：上下文大小列值一并删（不留陈旧条目）
+  delete S.editMOut[name];     // v2.2.10 R257：最大输出 tokens 一并删（同体例）
   buildAddOptions();
   renderModelReasoning();
 }
@@ -2325,6 +2427,11 @@ function applyPreset(platform){
   { const _cl = (x.extra || {}).model_context_length;
     if (_cl && typeof _cl === "object")
       for (const m of S.editModels) if (_cl[m] != null && String(_cl[m]) !== "") S.editCtx[m] = String(_cl[m]); }
+  // v2.2.10 R257：模板 extra.model_max_output_tokens 预填 S.editMOut（同 R214 体例，只取清单内条目）
+  S.editMOut = {};
+  { const _mo = (x.extra || {}).model_max_output_tokens;
+    if (_mo && typeof _mo === "object")
+      for (const m of S.editModels) if (_mo[m] != null && String(_mo[m]) !== "") S.editMOut[m] = String(_mo[m]); }
   // v2.2.10 R245/R248：模板预填图像能力描述符（R248 起视觉输入开关取消，chat 模型附图默认支持）
   S.editCaps = {};
   { const _cp = (x.extra || {}).model_image_caps;
@@ -2412,6 +2519,19 @@ async function saveProvider(platform){
       if (v > 0) _ctx[m] = v;
     }
     if (Object.keys(_ctx).length) extra.model_context_length = _ctx; else delete extra.model_context_length;
+  }
+  // v2.2.10 R257：最大输出 tokens（extra.model_max_output_tokens）——「⚙ 参数」弹窗即权威（同 R214 体例）：
+  // 当前模型逐条取表单值（正整数 = 自定义输出上限，R183/R224：转发前钳制 max_tokens、/v1/models 暴露 max_output_tokens），
+  // 空 = 不写自定义（回落上游声明快照）；已删模型不留陈旧条目；'*' 通配兜底从高级 JSON 原样保留
+  {
+    const _mo = (extra.model_max_output_tokens && typeof extra.model_max_output_tokens === "object") ? extra.model_max_output_tokens : {};
+    const _out = {};
+    if (_mo["*"] != null) _out["*"] = _mo["*"];
+    for (const m of S.editModels){
+      const v = parseInt(String((S.editMOut || {})[m] != null ? S.editMOut[m] : ""), 10);
+      if (v > 0) _out[m] = v;
+    }
+    if (Object.keys(_out).length) extra.model_max_output_tokens = _out; else delete extra.model_max_output_tokens;
   }
   // v2.2.10 R245 → R248：图像能力描述符（extra.model_image_caps）——输入区即权威：
   // 图像行改过才有条目（S.editCaps 未触碰的行不写，避免默认值污染），删掉的模型不留陈旧条目（同 model_kind 体例）
