@@ -9065,3 +9065,55 @@ def test_r254_chat_page_cmd_sample(client):
     # R247/R248 附图锚点不破坏
     for anchor in ('id="attBtn"', "attRow", "image_url"):
         assert anchor in page, f"chat.html R254 改坏了 R247/R248 锚点: {anchor}"
+
+
+# ---------------------------------------------------------------- v2.2.10 R255 live demo 页调用示例（Python websockets 单卡）
+def test_r255_live_page_ws_python_sample(client):
+    """v2.2.10 R255（用户定案：live 示例形态 = Python websockets 单卡）——live demo 页主界面
+    composer 下方「调用示例」折叠区 = Python 单卡（WS 实时双向语音协议，不套 REST curl 体例）：
+    按当前 live 模型生成（WS 基址 autoWsBase() 真值 + ?model=；key 恒 <YOUR_API_KEY> 占位符，
+    R251 体例——页内实发走握手 ?key=）；示例内容同页面实发：连接 → setup（models/ 前缀 + 双向
+    转写）→ 16kHz PCM 音频帧（本地 wav 切块 base64，替代实时麦克风流）→ audioStreamEnd +
+    turnComplete → 收 serverContent 转写 + 模型音频帧（24kHz PCM base64）存盘；文本轮次变体
+    （clientContent.turns）注释附末尾；复制键复制 Python 卡。锚点全部落在
+    app/static/live.html 页面源码。"""
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    page = (root / "app" / "static" / "live.html").read_text(encoding="utf-8")
+    for anchor in (
+            "v2.2.10 R255",                        # 页面来源标注
+            'id="livePyPre"', 'id="btnCopyLive"', 'id="liveCmdNote"',   # Python 单卡 + 复制 + 提示
+            "renderLiveSample",                    # 生成（enterMain 预渲染 + 随模型刷新）
+            "websockets.connect", "realtimeInput",  # 协议帧
+            "audio/pcm;rate=16000", "audioStreamEnd", "turnComplete",
+            "models/", "<YOUR_API_KEY>",
+    ):
+        assert anchor in page, f"live.html 缺 R255 锚点: {anchor}"
+    # 负向断言：live 页无 REST curl 卡（WS 协议不套 curl 体例，用户定案单卡）
+    assert 'id="tabCurl"' not in page and 'id="btnCopyCurl"' not in page, \
+        "live.html R255 为 Python 单卡，不应有 curl 卡"
+    # R251 既有占位体例不破坏（live 页 key 走握手 ?key=，页内实发拼接体例仍在）
+    assert "&key=" in page, "live.html R255 改坏了握手 ?key= 体例"
+
+
+# ---------------------------------------------------------------- v2.2.10 R256 chat demo 页调用示例挪主界面
+def test_r256_chat_sample_moved_to_main_view(client):
+    """v2.2.10 R256（用户定案：示例区挪主界面——对话列下方，与 image 页观感一致）——chat demo 页
+    「调用示例」折叠区从 ⚙ 设置弹窗内整块挪到主界面 .right（composerwrap 之后），⚙ 弹窗只留
+    key / 系统提示词 / 排错；生成逻辑零改动（R254 同源会话生成 / 双选项卡 / 占位符 / 转义 /
+    sys 随动，enterChat 预渲染时机不变）。锚点：源码顺序 composer < cmdbox < modal（cmdbox
+    已不在弹窗内）+ R254 锚点全部不破坏。"""
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    page = (root / "app" / "static" / "chat.html").read_text(encoding="utf-8")
+    i_composer = page.index('id="composer"')
+    i_cmd = page.index('<details class="cmdbox"')
+    i_modal = page.index('<div id="modal"')
+    assert i_composer < i_cmd < i_modal, "R256：示例区应在主界面 composer 之后、设置弹窗之前"
+    # R254 锚点不破坏（挪位后逻辑仍在）
+    for anchor in (
+            "renderCmdSample", "sampleSession", "jsonToPy", "setCmdTab",
+            'id="curlPre"', 'id="pyPre"', 'id="tabCurl"', 'id="tabPy"', 'id="btnCopyCmd"',
+            "curl -N -X POST", "/chat/completions", "<YOUR_API_KEY>",
+    ):
+        assert anchor in page, f"chat.html R256 改坏了 R254 锚点: {anchor}"

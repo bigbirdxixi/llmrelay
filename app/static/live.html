@@ -138,6 +138,19 @@
   .log .good { color: var(--ok); }
   .log .bad { color: var(--err); }
   .log .info { color: var(--fg); }
+  /* v2.2.10 R255：调用示例（主界面 composer 下方 · Python websockets 单卡——WS 实时双向语音协议，
+     不套 REST curl 体例；与 image/chat 示例区同家族视觉；key 恒 <YOUR_API_KEY> 占位符，R251 体例） */
+  .livesample { flex: none; width: 100%; max-width: 720px; margin: 0 auto; padding: 0 16px 14px; }
+  .livesample .sbox { border: 1px solid var(--border); border-radius: 8px; background: var(--panel2); padding: 8px 10px; }
+  .livesample summary { cursor: pointer; font-size: 12px; font-weight: 600; color: var(--fg); user-select: none; }
+  .lsbar { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 6px; font-size: 11px; color: var(--muted); flex-wrap: wrap; }
+  #btnCopyLive { background: transparent; border: 1px solid var(--border); border-radius: 6px; color: var(--fg);
+    font-size: 11px; padding: 3px 10px; cursor: pointer; flex: none; }
+  #btnCopyLive:hover { border-color: var(--accent); color: var(--accent); }
+  .livesample pre { margin: 8px 0 0; padding: 8px 10px; background: var(--bg); border: 1px solid var(--border);
+    border-radius: 6px; font: 11.5px/1.65 var(--mono); color: var(--fg); white-space: pre-wrap; word-break: break-all;
+    max-height: 300px; overflow: auto; }
+  .lsnote { font-size: 11px; color: var(--warn); margin-top: 6px; line-height: 1.5; }
   .hidden { display: none !important; }
 </style>
 </head>
@@ -200,6 +213,16 @@
       <span class="dot">·</span>
       <span id="chipStats">帧 0 · 0 KB</span>
     </div>
+  </div>
+  <!-- v2.2.10 R255：调用示例（Python websockets 单卡，按当前 live 模型生成；WS 实时双向协议不套 REST curl 体例；key 恒占位符） -->
+  <div class="livesample">
+    <details class="sbox">
+      <summary>调用示例（Python · 按当前模型生成 · 供代码调用）</summary>
+      <div class="lsbar"><span>连接 → setup → 发 16kHz PCM 音频帧（本地 wav 切块 base64）→ 收双向转写 + 模型音频存盘 · &lt;YOUR_API_KEY&gt; 为占位符（明文 key 不入示例）</span>
+        <button id="btnCopyLive" type="button">复制</button></div>
+      <pre id="livePyPre"></pre>
+      <div class="lsnote" id="liveCmdNote" hidden></div>
+    </details>
   </div>
 </div>
 
@@ -351,6 +374,21 @@
       closeSession();
       setLiveHint("已切模型，点 🎙 用新模型开始", false);
     }
+    renderLiveSample();                  // v2.2.10 R255：示例随 live 模型刷新
+  });
+  // v2.2.10 R255：调用示例复制键（单卡，复制 Python 示例；clipboard + execCommand 兜底）
+  $("btnCopyLive").addEventListener("click", async () => {
+    const text = $("livePyPre").textContent;
+    let ok = false;
+    try{ await navigator.clipboard.writeText(text); ok = true; }catch(e){
+      const ta = document.createElement("textarea");
+      ta.value = text; document.body.appendChild(ta); ta.select();
+      try{ ok = document.execCommand("copy"); }catch(e2){}
+      ta.remove();
+    }
+    const b = $("btnCopyLive");
+    b.textContent = ok ? "已复制 ✓" : "复制失败";
+    setTimeout(() => { b.textContent = "复制"; }, 1500);
   });
   // 贴 key 后 500ms 防抖过门禁拉模型（卡片/顶栏双下拉一起填充）
   let fetchT = null;
@@ -745,10 +783,101 @@
     $("chipStats").textContent = "帧 0 · 0 KB";
     chip(chips.speak, "-");
   }
+  // v2.2.10 R255：调用示例生成（主界面 Python websockets 单卡）——与页面实发同源：
+  // WS 基址 autoWsBase()（https→wss 自动推导）；setup 帧 models/ 前缀 + 双向转写（同 openSession）；
+  // 音频帧 realtimeInput.audio（16kHz PCM base64，同页面实时流发）；收尾 audioStreamEnd + turnComplete；
+  // 收侧 serverContent 转写 + modelTurn.parts[].inlineData（24kHz PCM base64 → 存 wav，同页面产物识别）；
+  // key 恒 <YOUR_API_KEY> 占位符（R251 体例，页内实发握手 ?key= 用页内 key）
+  function renderLiveSample(){
+    const pre = $("livePyPre");
+    if(!pre) return;
+    const model = $("modelSel").value;
+    if(!model){
+      pre.textContent = "先选模型——选中后示例随当前 live 模型实时生成";
+      $("liveCmdNote").hidden = true;
+      return;
+    }
+    pre.textContent =
+      "import asyncio, base64, json, wave   # pip install websockets\n" +
+      "import websockets\n" +
+      "\n" +
+      'WS = "' + autoWsBase() + '"          # 本页 WS 基址（自动推导；https 为 wss）\n' +
+      'KEY = "<YOUR_API_KEY>"      # 你的下游 key（占位符：运行时替换，勿提交进代码库）\n' +
+      'MODEL = "' + model + '"        # 本页当前选中的 live 模型\n' +
+      "\n" +
+      "def read_pcm16_16k(path):\n" +
+      '    """本地测试音频：16kHz 单声道 16bit PCM（转换方法见页面黄字）"""' + "\n" +
+      '    with wave.open(path, "rb") as w:\n' +
+      "        assert (w.getnchannels(), w.getsampwidth(), w.getframerate()) == (1, 2, 16000)\n" +
+      "        return w.readframes(w.getnframes())\n" +
+      "\n" +
+      "async def main():\n" +
+      '    url = WS + "?model=" + MODEL + "&key=" + KEY\n' +
+      "    async with websockets.connect(url) as s:\n" +
+      "        # 1) setup（models/ 前缀 + 双向转写，与本页实发同源）\n" +
+      "        await s.send(json.dumps({\n" +
+      '            "setup": {\n' +
+      '                "model": "models/" + MODEL,\n' +
+      '                "generationConfig": {"responseModalities": ["AUDIO"]},\n' +
+      '                "inputAudioTranscription": {},\n' +
+      '                "outputAudioTranscription": {},\n' +
+      "            },\n" +
+      "        }))\n" +
+      "        while True:\n" +
+      "            m = json.loads(await s.recv())\n" +
+      '            if m.get("setupComplete"):\n' +
+      "                break\n" +
+      '            if m.get("error"):\n' +
+      '                raise SystemExit("上游错误: " + json.dumps(m["error"], ensure_ascii=False))\n' +
+      "\n" +
+      "        # 2) 发 100ms 帧 16kHz PCM 音频（本地文件替代页面的实时麦克风流）\n" +
+      '        pcm = read_pcm16_16k("you.wav")\n' +
+      "        CH = 3200                      # 100ms @ 16000Hz * 2字节\n" +
+      "        for i in range(0, len(pcm), CH):\n" +
+      '            await s.send(json.dumps({"realtimeInput": {"audio": {\n' +
+      '                "mimeType": "audio/pcm;rate=16000",\n' +
+      '                "data": base64.b64encode(pcm[i:i + CH]).decode(),\n' +
+      "            }}}))\n" +
+      '        await s.send(json.dumps({"realtimeInput": {"audioStreamEnd": True}}))\n' +
+      '        await s.send(json.dumps({"clientContent": {"turnComplete": True}}))\n' +
+      "\n" +
+      "        # 3) 收侧：双向转写 + 模型音频（24kHz PCM base64）存盘\n" +
+      "        audio = bytearray()\n" +
+      "        async for raw in s:\n" +
+      "            m = json.loads(raw)\n" +
+      '            sc = m.get("serverContent") or {}\n' +
+      '            if sc.get("inputTranscription"):\n' +
+      '                print("你:", sc["inputTranscription"].get("text", ""))\n' +
+      '            if sc.get("outputTranscription"):\n' +
+      '                print("模型:", sc["outputTranscription"].get("text", ""))\n' +
+      '            for p in (sc.get("modelTurn") or {}).get("parts", []):\n' +
+      '                if p.get("inlineData"):\n' +
+      '                    audio += base64.b64decode(p["inlineData"]["data"])\n' +
+      '            if sc.get("turnComplete") or m.get("error"):\n' +
+      "                break\n" +
+      "        if audio:\n" +
+      '            with wave.open("reply.wav", "wb") as w:\n' +
+      "                w.setnchannels(1); w.setsampwidth(2); w.setframerate(24000)\n" +
+      "                w.writeframes(bytes(audio))\n" +
+      '            print("模型音频已存盘: reply.wav（24kHz 单声道）")\n' +
+      "\n" +
+      "# 文本轮次变体（无需音频数据）：setup 后在 async with 内改发\n" +
+      "#   await s.send(json.dumps({\"clientContent\": {\n" +
+      '#       "turns": [{"role": "user", "parts": [{"text": "你好，你是谁？"}]}],\n' +
+      '#       "turnComplete": True,\n' +
+      "#   }))\n" +
+      "#   回复读取方式同上（模型声音帧 + 转写）\n" +
+      "\n" +
+      "asyncio.run(main())\n";
+    const note = $("liveCmdNote");
+    note.hidden = false;
+    note.textContent = "示例以本地文件 you.wav 替代实时麦克风流（可离线复现）：任意音频可转 16kHz 单声道 16bit——ffmpeg -i in.mp3 -ar 16000 -ac 1 you.wav；页面内则是麦克风 100ms 帧实时流发。";
+  }
   function enterMain() {
     $("gate").classList.add("hidden");
     $("live").hidden = false;
     updateToggle();
+    renderLiveSample();                  // v2.2.10 R255：进主界面即渲染调用示例（Python 单卡）
   }
   function updateToggle() {
     const active = !!(ws && ws.readyState === WebSocket.OPEN);

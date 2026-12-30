@@ -169,7 +169,7 @@
   .trouble summary{cursor:pointer;color:var(--muted);font-size:12.5px}
   .trouble ul{margin:8px 0 0;padding-left:18px;font-size:12.5px;color:var(--muted);line-height:1.7}
   .trouble b{color:var(--fg)}
-  /* v2.2.10 R254：调用示例（⚙ 弹窗内 curl / Python 双选项卡，按当前会话状态生成；key 恒 <YOUR_API_KEY> 占位符，同 image 页 R253 体例） */
+  /* v2.2.10 R254/R256：调用示例（主界面 composer 下方 curl / Python 双选项卡，按当前会话状态生成；R256 起挪出 ⚙ 弹窗——用户定案与 image 页观感一致；key 恒 <YOUR_API_KEY> 占位符，同 image 页 R253 体例） */
   .cmdbox{margin-top:12px;border:1px solid var(--border);border-radius:8px;background:var(--panel2);padding:8px 10px}
   .cmdbox summary{cursor:pointer;font-size:12px;font-weight:600;color:var(--fg);user-select:none}
   .cmdbar{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:6px;font-size:11px;color:var(--muted)}
@@ -250,6 +250,18 @@
         </div>
         <div class="cfoot">key 不进 URL · 按用量计费 · 模型切换即新会话</div>
       </div>
+      <!-- v2.2.10 R254/R256：调用示例（curl / Python 双选项卡；按当前会话生成——最近一条用户消息，多轮把历史 messages 依次追加；key 恒占位符；R256 起挪主界面 composer 下方，用户定案） -->
+      <details class="cmdbox">
+        <summary>调用示例（curl / Python · 按当前会话生成 · 供命令行 / 代码调用）</summary>
+        <div class="cmdbar"><span class="cmtabs">
+            <button id="tabCurl" type="button" class="on">curl</button>
+            <button id="tabPy" type="button">Python</button></span>
+          <span>取最近一条用户消息（多轮上下文把历史 messages 依次追加）· &lt;YOUR_API_KEY&gt; 为占位符（明文 key 不入示例）</span>
+          <button id="btnCopyCmd" type="button">复制</button></div>
+        <pre id="curlPre"></pre>
+        <pre id="pyPre" hidden></pre>
+        <div class="cmdnote" id="cmdNote" hidden></div>
+      </details>
     </div>
   </div>
 </div>
@@ -271,18 +283,6 @@
         <li><b>400</b> = 模型类型不匹配 / 参数错误</li>
         <li><b>5xx / 超时</b> = 上游平台不通（检查该平台代理出口与 key 池健康）</li>
       </ul>
-    </details>
-    <!-- v2.2.10 R254：调用示例（curl / Python 双选项卡；按当前会话生成——最近一条用户消息，多轮把历史 messages 依次追加；key 恒占位符） -->
-    <details class="cmdbox">
-      <summary>调用示例（curl / Python · 按当前会话生成 · 供命令行 / 代码调用）</summary>
-      <div class="cmdbar"><span class="cmtabs">
-          <button id="tabCurl" type="button" class="on">curl</button>
-          <button id="tabPy" type="button">Python</button></span>
-        <span>取最近一条用户消息（多轮上下文把历史 messages 依次追加）· &lt;YOUR_API_KEY&gt; 为占位符（明文 key 不入示例）</span>
-        <button id="btnCopyCmd" type="button">复制</button></div>
-      <pre id="curlPre"></pre>
-      <pre id="pyPre" hidden></pre>
-      <div class="cmdnote" id="cmdNote" hidden></div>
     </details>
   </div>
 </div>

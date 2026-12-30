@@ -56,6 +56,13 @@
 - **Python 卡 requests 体例、流式消费 SSE**（`iter_lines` 解 `data:` 帧累积 `delta.content`），`jsonToPy` 把载荷转 Python dict 字面量（与 image 页同源配方，中文/撇号 prompt 往返一致；生成物 py_compile + `payload` 字面量 == 页面实发 body 验证）。
 回归 `test_r254_chat_page_cmd_sample`（页面锚点：双选项卡/复制键/renderCmdSample·sampleSession·jsonToPy·setCmdTab/`curl -N`/占位符 + 运行时拼接体例/R253 正解 2 反斜杠转义锚点 + 旧 4 反斜杠形负向断言 + R247/R248 附图锚点不破坏；生成物 shlex 往返 + py_compile/AST/payload 同源全过）；live 页（R255，WebSocket 非 REST、示例形态待定案）随后
 
+**R255 live demo 页：调用示例（Python websockets 单卡，用户定案：live 示例形态 = Python websockets 单卡）**：动机 = R253 调用示例配方跨页推广（8e-x）——live 为 WS 实时双向语音协议、REST curl 体例不适用，用户拍板走「完整音频通路 Python 单卡」。改动全在 `app/static/live.html`（零依赖规格不变，示例为独立展示卡）：
+- **主界面 composer 下方折叠区**（`<details class="sbox">`，与 chat/image 示例区同家族视觉）：Python 单卡（不套 curl 卡）；按当前 live 模型生成——WS 基址 `autoWsBase()` 真值（https→wss 自动推导）+ `?model=`；key 恒 `<YOUR_API_KEY>` 占位符（R251 体例，页内实发仍走握手 `?key=` 用页内 key）；进主界面预渲染 + 切模型随动。
+- **示例内容与页面实发同源**：连接 → `setup`（models/ 前缀 + 双向转写，同 openSession）→ 100ms 帧 16kHz PCM 音频帧（本地 `you.wav` 切块 base64 替代实时麦克风流，`read_pcm16_16k` 预校验 16k/单声道/16bit + 黄字 ffmpeg 转换提示）→ `audioStreamEnd` + `turnComplete` 收尾 → 收侧 `serverContent` 双向转写回显 + 模型音频帧（24kHz PCM base64）存 `reply.wav`；**文本轮次变体**（`clientContent.turns`，免音频数据）注释附末尾；复制键复制 Python 卡。
+回归 `test_r255_live_page_ws_python_sample`（页面锚点 + 无 curl 卡负向断言 + 握手 ?key= 体例不破坏；生成物 py_compile/AST + 协议帧结构 / 占位符全过，验证中修复音频帧 send 行少一个 `}` 的生成物语法问题）
+
+**R256 chat demo 页：调用示例挪主界面（用户定案：示例区挪到对话列下方，与 image 页观感一致）**：动机 = R254 把示例区放在 ⚙ 弹窗内，用户实测后定案要主界面直接可见（image 页即主界面外露体例）。改动全在 `app/static/chat.html`（零依赖规格不变）：「调用示例」折叠区（双选项卡 / 复制键 / pre 双卡 / 截断提示整块）从 ⚙ 弹窗内整块挪到主界面 `.right`（composerwrap 之后）；⚙ 弹窗只留 key / 系统提示词 / 排错；**生成逻辑零改动**（R254 同源会话生成 / 占位符 / 转义 / sys 随动 / `enterChat` 预渲染时机全部不变，DOM id 不变）。回归 `test_r256_chat_sample_moved_to_main_view`（源码顺序 composer < cmdbox < modal + R254 锚点全不破坏）
+
 ## [2.2.9] - 2026-12-29
 
 ### 概览页 / 用量统计页数据展示优化（R230–R241）
