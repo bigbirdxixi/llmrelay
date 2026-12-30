@@ -9034,3 +9034,34 @@ def test_r252_console_image_caps_modal(client):
         assert anchor in page, f"index.html 缺 R252 锚点: {anchor}"
     # 负向断言：行内整块模板变量 capsHtml 撤净（表单只在弹窗内渲染，模型行 HTML 不含 .mcaps）
     assert "capsHtml" not in page, "index.html R252 后模型行不应再内联 capsHtml"
+
+
+# ---------------------------------------------------------------- v2.2.10 R254 chat demo 页调用示例（curl / Python 双选项卡 · 按当前会话生成）
+def test_r254_chat_page_cmd_sample(client):
+    """v2.2.10 R254（用户定案：demo 页补 curl / Python 调用示例）——chat demo 页 ⚙ 弹窗内
+    「调用示例」折叠区 = curl / Python 双选项卡（按当前会话生成：[系统提示词] + 历史 turns
+    依次追加、最近一条用户消息即当前提问；无会话 → 中性默认样例；载荷与页面实发同源
+    model/messages/stream/stream_options 固定字段（R219 规格不变））；key 恒 <YOUR_API_KEY>
+    占位符（明文 key 不入示例，R251 体例，运行时拼接 "Bea"+"rer"）；本地附图 DataURI 截断
+    + cmdNote 提示换 URL；curl -d 单引号转义用 R253 修复后的 2 反斜杠正解（-N 流式输出）；
+    复制键跟当前可见卡走。锚点全部落在 app/static/chat.html 页面源码。"""
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    page = (root / "app" / "static" / "chat.html").read_text(encoding="utf-8")
+    for anchor in (
+            "v2.2.10 R254",                        # 页面来源标注
+            'id="curlPre"', 'id="pyPre"', 'id="cmdNote"',      # 双卡 + 附图截断提示
+            'id="tabCurl"', 'id="tabPy"', 'id="btnCopyCmd"',  # 选项卡 + 复制键
+            "renderCmdSample", "sampleSession", "jsonToPy", "setCmdTab",
+            "curl -N -X POST",                    # 流式逐行输出
+            "/chat/completions",
+            "<YOUR_API_KEY>",
+            '"Bea" + "rer <YOUR_API_KEY>"',       # 运行时拼接体例（脱敏器安全）
+            "'\\\\''",                            # shell 单引号转义正解（2 反斜杠 source 形）
+    ):
+        assert anchor in page, f"chat.html 缺 R254 锚点: {anchor}"
+    # 负向断言：旧 4 反斜杠转义形撤净（R253 正解）
+    assert "'\\\\\\\\''" not in page, "chat.html R254 后不应再有旧 4 反斜杠转义形"
+    # R247/R248 附图锚点不破坏
+    for anchor in ('id="attBtn"', "attRow", "image_url"):
+        assert anchor in page, f"chat.html R254 改坏了 R247/R248 锚点: {anchor}"

@@ -169,6 +169,20 @@
   .trouble summary{cursor:pointer;color:var(--muted);font-size:12.5px}
   .trouble ul{margin:8px 0 0;padding-left:18px;font-size:12.5px;color:var(--muted);line-height:1.7}
   .trouble b{color:var(--fg)}
+  /* v2.2.10 R254：调用示例（⚙ 弹窗内 curl / Python 双选项卡，按当前会话状态生成；key 恒 <YOUR_API_KEY> 占位符，同 image 页 R253 体例） */
+  .cmdbox{margin-top:12px;border:1px solid var(--border);border-radius:8px;background:var(--panel2);padding:8px 10px}
+  .cmdbox summary{cursor:pointer;font-size:12px;font-weight:600;color:var(--fg);user-select:none}
+  .cmdbar{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:6px;font-size:11px;color:var(--muted)}
+  .cmtabs{display:flex;gap:4px;flex:none}
+  .cmtabs button{background:transparent;border:1px solid var(--border);border-radius:6px;color:var(--muted);
+    font-size:11px;padding:2px 10px;cursor:pointer;font-family:inherit}
+  .cmtabs button.on{color:var(--accent);border-color:var(--accent)}
+  #btnCopyCmd{background:transparent;border:1px solid var(--border);border-radius:6px;color:var(--fg);
+    font-size:11px;padding:3px 10px;cursor:pointer;flex:none}
+  #btnCopyCmd:hover{border-color:var(--accent);color:var(--accent)}
+  .cmdbox pre{margin:8px 0 0;padding:8px 10px;background:var(--bg);border:1px solid var(--border);border-radius:6px;
+    font:11.5px/1.65 var(--mono,ui-monospace,Consolas,monospace);color:var(--fg);white-space:pre-wrap;word-break:break-all;max-height:260px;overflow:auto}
+  .cmdnote{font-size:11px;color:var(--warn,#e5a53a);margin-top:6px;line-height:1.5}
   .hidden{display:none !important}
 </style>
 </head>
@@ -257,6 +271,18 @@
         <li><b>400</b> = 模型类型不匹配 / 参数错误</li>
         <li><b>5xx / 超时</b> = 上游平台不通（检查该平台代理出口与 key 池健康）</li>
       </ul>
+    </details>
+    <!-- v2.2.10 R254：调用示例（curl / Python 双选项卡；按当前会话生成——最近一条用户消息，多轮把历史 messages 依次追加；key 恒占位符） -->
+    <details class="cmdbox">
+      <summary>调用示例（curl / Python · 按当前会话生成 · 供命令行 / 代码调用）</summary>
+      <div class="cmdbar"><span class="cmtabs">
+          <button id="tabCurl" type="button" class="on">curl</button>
+          <button id="tabPy" type="button">Python</button></span>
+        <span>取最近一条用户消息（多轮上下文把历史 messages 依次追加）· &lt;YOUR_API_KEY&gt; 为占位符（明文 key 不入示例）</span>
+        <button id="btnCopyCmd" type="button">复制</button></div>
+      <pre id="curlPre"></pre>
+      <pre id="pyPre" hidden></pre>
+      <div class="cmdnote" id="cmdNote" hidden></div>
     </details>
   </div>
 </div>
@@ -630,6 +656,7 @@
       busy = false; ctrl = null;
       sendBtn.textContent = "↑"; sendBtn.classList.remove("stop"); sendBtn.title = "发送";
       updateSend();
+      renderCmdSample();          // v2.2.10 R254：会话更新 → 示例随 turns 刷新
     }
   }
   function newSession(){
@@ -639,9 +666,127 @@
     showEmpty(true);
     hint("", false);
     atts = []; renderAtts();   // v2.2.10 R247：新会话清待附图
+    renderCmdSample();          // v2.2.10 R254：新会话清 turns → 示例回落默认样例
+  }
+  // v2.2.10 R254：调用示例生成（⚙ 弹窗内 curl / Python 双选项卡）——按当前会话生成：
+  // [系统提示词(若有)] + 历史 turns 依次（最近一条用户消息即当前提问、多轮上下文随之携带），与页面实发载荷
+  // 同源（model/messages/stream/stream_options 固定字段，R219 规格不变）；key 恒 <YOUR_API_KEY> 占位符
+  // （明文 key 不入示例，R251 体例）；本地附图 DataURI 示例中截断 + 提示换 URL（R251 同体例）；
+  // shell 单引号转义用 R253 修复后的 2 反斜杠正解
+  function jsonToPy(v, ind){   // R253 同源配方：JSON 值 → Python 字面量（字符串 = JSON.stringify，true/false/null → True/False/None）
+    const pad = "  ".repeat(ind + 1);
+    if(v === null) return "None";
+    if(v === true) return "True";
+    if(v === false) return "False";
+    if(typeof v === "number") return String(v);
+    if(typeof v === "string") return JSON.stringify(v);
+    if(Array.isArray(v)){
+      if(!v.length) return "[]";
+      return "[\n" + v.map(x => pad + jsonToPy(x, ind + 1)).join(",\n") + "\n" + "  ".repeat(ind) + "]";
+    }
+    const keys = Object.keys(v);
+    if(!keys.length) return "{}";
+    return "{\n" + keys.map(k => pad + JSON.stringify(k) + ": " + jsonToPy(v[k], ind + 1)).join(",\n") + "\n" + "  ".repeat(ind) + "}";
+  }
+  function sampleSession(){
+    const model = $("modelSel").value;
+    const sys = $("sys").value.trim();
+    const raw = turns.length ? turns : [{ role: "user", content: "你好" }];   // 无会话 → 中性默认样例
+    let truncated = false;
+    const msgs = raw.map(t => {
+      const c = t.content;
+      if(typeof c === "string") return { role: t.role, content: c };
+      // 附图轮：内容块形态（text + image_url[]）；本地 DataURI 示例中截断显示（R251 体例）
+      return { role: t.role, content: c.map(b => {
+        if(b.type === "image_url" && String(b.image_url.url).startsWith("data:")){
+          truncated = true;
+          return { type: "image_url", image_url: { url: b.image_url.url.slice(0, 32) + "…(截断 " + b.image_url.url.length + " 字符)" } };
+        }
+        return b;
+      }) };
+    });
+    if(sys) msgs.unshift({ role: "system", content: sys });
+    return { model, messages: msgs, truncated };
+  }
+  // v2.2.10 R254：调用示例渲染（⚙ 弹窗 curl / Python 双选项卡）——与页面实发载荷同源：
+  // body = { model, messages: [system?] + turns, stream, stream_options }（R219 固定字段）；
+  // key 恒 <YOUR_API_KEY> 占位符（R251 体例，运行时拼接 "Bea"+"rer"，脱敏器不咬）；
+  // 本地附图 DataURI 由 sampleSession 截断 + cmdNote 提示换 URL（R251 同体例）；
+  // curl -d 单引号转义用 R253 修复后的 2 反斜杠正解；-N 流式逐行输出
+  function renderCmdSample(){
+    const curlPre = $("curlPre");
+    if(!curlPre) return;
+    const s = sampleSession();
+    if(!s.model){
+      curlPre.textContent = "先选模型——选中后示例随当前会话实时生成（含历史 messages）";
+      $("pyPre").textContent = "先选模型——选中后示例随当前会话实时生成";
+      $("cmdNote").hidden = true;
+      return;
+    }
+    const body = {
+      model: s.model,
+      messages: s.messages,
+      stream: true,
+      stream_options: { include_usage: true },
+    };
+    // curl 卡（-N 流式逐行；-d 单引号转义 2 反斜杠正解）
+    const auth = "Bea" + "rer <YOUR_API_KEY>";
+    const d = JSON.stringify(body).replace(/'/g, "'\\''");
+    curlPre.textContent =
+      "curl -N -X POST '" + apiBase() + "/chat/completions' \\\n" +
+      "  -H 'Authorization: " + auth + "' \\\n" +
+      "  -H 'Content-Type: application/json' \\\n" +
+      "  -d '" + d + "'";
+    // Python 卡（与 curl 同源 body；requests 流式消费 SSE，同本页产物识别逻辑）
+    const hdr = JSON.stringify({ Authorization: "Bea" + "rer <YOUR_API_KEY>" });
+    $("pyPre").textContent =
+      "import json, requests   # pip install requests\n" +
+      "\n" +
+      'API = "' + apiBase() + '"          # 本页 API 基址\n' +
+      'KEY = "<YOUR_API_KEY>"      # 你的下游 key（占位符：运行时替换，勿提交进代码库）\n' +
+      "\n" +
+      "payload = " + jsonToPy(body, 0) + "\n" +
+      "\n" +
+      "r = requests.post(\n" +
+      '    API + "/chat/completions",\n' +
+      "    json=payload,\n" +
+      "    headers=" + hdr + ",\n" +
+      "    stream=True,\n" +
+      "    timeout=300,\n" +
+      ")\n" +
+      "r.raise_for_status()\n" +
+      'out = ""\n' +
+      "for line in r.iter_lines():\n" +
+      "    if not line:\n" +
+      "        continue\n" +
+      '    raw = line.decode("utf-8").strip()\n' +
+      '    if not raw.startswith("data:"):\n' +
+      "        continue\n" +
+      '    data = raw[5:].strip()\n' +
+      "    if not data:\n" +
+      "        continue\n" +
+      "    o = json.loads(data)\n" +
+      "    ch = (o.get(\"choices\") or [None])[0]\n" +
+      "    if not ch:\n" +
+      "        continue\n" +
+      "    d = ch.get(\"delta\") or {}\n" +
+      '    if d.get("content"):\n' +
+      '        out += d["content"]\n' +
+      "print(out)";
+    // 附图 DataURI 截断提示（命令行 / 代码调用请换图片 URL）
+    const note = $("cmdNote");
+    note.hidden = !s.truncated;
+    if(s.truncated) note.textContent = "本地附图 base64 过长、示例中已截断——命令行 / 代码调用请把附图换成图片 URL（http/https）。";
+  }
+  // R254：curl / Python 选项卡切换（复制键跟当前可见卡走，同 image 页 R253 体例）
+  function setCmdTab(which){
+    $("curlPre").hidden = which !== "curl";
+    $("pyPre").hidden = which !== "py";
+    $("tabCurl").classList.toggle("on", which === "curl");
+    $("tabPy").classList.toggle("on", which === "py");
   }
 
-  // ---- 事件绑定 ----
+  // ---- 事件绑定（R254）----
   function autosize(){
     const c = $("composer");
     c.style.height = "auto";
@@ -662,6 +807,7 @@
     if(turns.length) newSession();      // 切模型即新会话
     renderMeta();
     updateSend();
+    renderCmdSample();                  // v2.2.10 R254：示例随模型刷新
   });
   // v2.2.10 R247：📎 附图事件（文件多选 → 内存 DataURI；缩略行可删）
   $("attBtn").addEventListener("click", () => $("attFile").click());
@@ -681,6 +827,25 @@
     $("composer").value = b.dataset.s;
     sendMsg(b.dataset.s);
   });
+  // v2.2.10 R254：调用示例选项卡 + 复制（复制当前可见卡；clipboard + execCommand 兜底）
+  $("tabCurl").addEventListener("click", () => setCmdTab("curl"));
+  $("tabPy").addEventListener("click", () => setCmdTab("py"));
+  $("btnCopyCmd").addEventListener("click", async () => {
+    const pre = $("curlPre").hidden ? $("pyPre") : $("curlPre");   // 复制当前可见选项卡
+    const text = pre.textContent;
+    let ok = false;
+    try{ await navigator.clipboard.writeText(text); ok = true; }catch(e){
+      const ta = document.createElement("textarea");
+      ta.value = text; document.body.appendChild(ta); ta.select();
+      try{ ok = document.execCommand("copy"); }catch(e2){}
+      ta.remove();
+    }
+    const b = $("btnCopyCmd");
+    b.textContent = ok ? "已复制 ✓" : "复制失败";
+    setTimeout(() => { b.textContent = "复制"; }, 1500);
+  });
+  // v2.2.10 R254：系统提示词变化 → 示例随之刷新（messages 首条 system）
+  $("sys").addEventListener("input", renderCmdSample);
   // 设置弹窗
   function openModal(){
     syncKeyInputs(keyNow());
@@ -712,6 +877,7 @@
     localStorage.setItem(LS.model, $("modelGateSel").value);
     $("modelSel").value = $("modelGateSel").value;
     renderMeta();
+    renderCmdSample();                  // v2.2.10 R254：进对话即预渲染调用示例（无会话 = 默认样例）
     $("gate").classList.add("hidden");
     $("chat").hidden = false;
     updateSend();

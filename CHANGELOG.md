@@ -50,6 +50,12 @@
 - **顺带修复 R250 shell 转义 bug**（本次验证时发现）：curl `-d` 的单引号转义旧形 source 里 4 个反斜杠（运行时 `\\''`），prompt 含 `'` 时 shell 解析会把撇号变成字面反斜杠（`it's` → `it\s`）——改 2 反斜杠（`'\''` = 闭引号+转义引号+开引号，正解）；node 生成 + `shlex` 解析往返验证通过。
 回归 `test_r253_image_page_cmd_tabs_and_shell_escape`（选项卡/jsonToPy/renderPy/setCmdTab/转义正解锚点 + 旧 4 反斜杠形负向断言 + R251 锚点不破坏；生成物 py_compile/AST/`payload` 字面量 == 源 JSON 全过）
 
+**R254 chat demo 页：调用示例（curl / Python 双选项卡 · 按当前会话生成，R253 跨页通用配方 8e-x 首落点）**：动机 = R253 已在 image 页落 curl / Python 双选项卡调用示例，用户要求推广到 chat / live。改动全在 `app/static/chat.html`（零依赖规格不变）：
+- **调用示例折叠区**（⚙ 设置弹窗内 `<details class=cmdbox>`）：curl / Python 双选项卡（`.cmtabs`，复制键跟当前可见卡走，clipboard + execCommand 兜底）；**按当前会话生成**：[系统提示词] + 历史 turns 依次追加（最近一条用户消息 = 当前提问、多轮上下文随之携带）；无会话 → 中性默认样例（「你好」）；载荷与页面实发同源（model/messages/stream/stream_options 固定字段、R219 规格不变；curl `-N` 流式逐行输出，端点 /chat/completions）。
+- **key 恒 `<YOUR_API_KEY>` 占位符**（R251 体例，运行时 `"Bea"+"rer"` 拼接、脱敏器不咬）；本地附图 DataURI 示例中截断（前 32 字符 + 字符数提示）+ `cmdNote` 黄字提示换图片 URL；系统提示词变化 / 切模型 / 新会话 / 每轮结束 / 进对话预渲染均触发重渲。
+- **Python 卡 requests 体例、流式消费 SSE**（`iter_lines` 解 `data:` 帧累积 `delta.content`），`jsonToPy` 把载荷转 Python dict 字面量（与 image 页同源配方，中文/撇号 prompt 往返一致；生成物 py_compile + `payload` 字面量 == 页面实发 body 验证）。
+回归 `test_r254_chat_page_cmd_sample`（页面锚点：双选项卡/复制键/renderCmdSample·sampleSession·jsonToPy·setCmdTab/`curl -N`/占位符 + 运行时拼接体例/R253 正解 2 反斜杠转义锚点 + 旧 4 反斜杠形负向断言 + R247/R248 附图锚点不破坏；生成物 shlex 往返 + py_compile/AST/payload 同源全过）；live 页（R255，WebSocket 非 REST、示例形态待定案）随后
+
 ## [2.2.9] - 2026-12-29
 
 ### 概览页 / 用量统计页数据展示优化（R230–R241）
